@@ -1,0 +1,38 @@
+{
+  "version": "0.2.0",
+  "run_id": "d1900ac1c80f413f93dc68fb6064bb0d",
+  "simulated": true,
+  "model_sha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "config": {
+    "network": {
+      "openmv_host": "",
+      "openmv_port": 8081,
+      "wavego_host": ""
+    },
+    "control": {
+      "lock_ms": 1000,
+      "neutral_ms": 500,
+      "confirm_ms": 400,
+      "min_samples": 3,
+      "max_gap_ms": 200,
+      "fresh_ms": 300,
+      "motion_ms": 800,
+      "ready_ms": 10000,
+      "heartbeat_ms": 300
+    },
+    "vision": {
+      "visibility": 0.65,
+      "shoulder_ratio": 0.12,
+      "jump_widths": 0.8,
+      "scale_ratio": 1.5
+    },
+    "gimbal": {
+      "pan_limit": 45.0,
+      "tilt_limit": 30.0,
+      "pan_sign": 1,
+      "tilt_sign": 1,
+      "gain": 60.0,
+      "speed": 25.0
+    }
+  }
+}

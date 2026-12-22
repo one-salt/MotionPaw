@@ -1,0 +1,12 @@
+{
+  "version": "0.2.0",
+  "platform": "Windows build 26300",
+  "python": "3.11.18",
+  "simulated": true,
+  "socket_events": [],
+  "cli_equivalent": true,
+  "demo": "demo/2ef1eaee20ce4bfeb01c44c696ddae69",
+  "A1": 30,
+  "A6": 140,
+  "max_last_update_to_zero_ms": 350
+}

@@ -1,0 +1,49 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motion Paw · M0 模拟事件回放</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:4vh 4vw;max-width:1060px;font:15px/1.6 'Microsoft YaHei',sans-serif;background:#f2f6f6;color:#18343b}
+header,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:29px;letter-spacing:-.8px}small{letter-spacing:2px;font-weight:700;color:#00736a}
+select,button{font:inherit;color:inherit;padding:7px 12px;border:1px solid #becfce;background:white;border-radius:7px;cursor:pointer}
+button:hover,button.on{background:#175457;color:white;border-color:#175457}section{margin:18px 0;display:grid;grid-template-columns:1.3fr 1fr;gap:24px;padding:20px;background:white;border-radius:18px;border:1px solid #dfe9e9}
+canvas{width:100%;display:block;border-radius:10px}aside{display:flex;flex-direction:column;justify-content:space-evenly}aside div{padding:8px 0;border-bottom:1px solid #edf2f3;color:#54656a}strong{font-size:18px;color:#132e36}#out{color:#007366}#time{font:700 22px Consolas,monospace}input{width:100%;margin:16px 0;accent-color:#00796d;cursor:pointer}nav{display:flex;gap:8px;flex-wrap:wrap}nav button{font-size:13px}footer{margin-top:16px;color:#52666a;font-size:13px}progress{width:100%;height:10px;accent-color:#007366}@media(max-width:680px){section{grid-template-columns:1fr;gap:6px;padding:12px}}
+</style>
+<header><div><small>MOTION PAW　/　M0　模拟记录</small><h1>控制事件回放</h1></div><select id="case" aria-label="场景"></select></header>
+<section><canvas id="pose" width="640" height="480"></canvas><aside>
+<div class="row">控制状态<strong id="state"></strong></div><div class="row">虚拟输出<strong id="out"></strong></div>
+<div class="row">最近手势<strong id="gesture"></strong></div><div class="row">候选保持<strong id="held"></strong><progress id="progress" max="400"></progress></div>
+<div class="row">水平 / 俯仰设定<strong id="angles"></strong></div><div class="row">最近事件<strong id="why"></strong></div>
+</aside></section>
+<div class="row"><div><button id="back">上一事件</button> <button id="next">下一事件</button></div><span id="time"></span></div>
+<input id="scrub" type="range" min="0" step="10" aria-label="模拟毫秒"><nav id="marks"></nav>
+<footer>只读模拟记录 · 拖动时间轴或选择事件。画面显示最近通过时序检查的关键点，十字为追踪目标。角度与归零均未经实物验证。</footer>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id), sel=$('case'), bar=$('scrub'), ctx=$('pose').getContext('2d');
+const labels={demo:'完整流程',normal:'放手停车',dropped:'丢帧重连',occlusion:'遮挡',second_person:'第二人进入',freeze:'画面冻结',rollback:'序号回退',stale:'旧帧迟到',jpeg:'截断 JPEG',limit:'云台限位',camera:'相机断开',wifi:'机器狗断网',kill:'电脑终止',ui:'界面卡死',lost_ack:'响应丢失',late_packet:'迟到运动包',reboot:'机器狗重启'};
+const reasons={self_check:'预览',locked:'锁定',enabled:'启用',held:'确认动作',gesture_changed:'放手停车',source_timeout:'视频超时',reset:'人工复位',exit:'退出',new_stream:'重连',obsolete:'拒绝旧帧',device_watchdog:'设备超时归零',pc_terminated:'电脑终止',robot_timeout:'通信超时',stop:'停止',late_arrival:'拒绝迟到包',gimbal_limit:'请回到镜头范围',target_lost:'丢失目标',keypoints:'关键点无效',multiple_people:'多人',frozen_image:'画面冻结',frame_order:'帧序异常',jpeg_truncated:'图像截断',stale:'过期',camera_disconnect:'相机断开',ui_timeout:'界面超时',robot_reboot:'设备重启'};
+for(const [key,name] of Object.entries(labels))sel.add(new Option(name,key));
+let log,marks;
+function init(){log=data[sel.value];bar.max=log.at(-1).ms;marks=[];$('marks').replaceChildren();
+for(const e of log){let k=e.event;if(['transition','reject'].includes(k))k=e.reason;else if(e.reason==='device_watchdog')k=e.reason;else if(!['pc_terminated','new_stream','late_arrival'].includes(k))continue;
+ const title=reasons[k]||k, b=document.createElement('button');b.textContent=`${e.ms} · ${title}`;b.onclick=()=>show(e.ms);$('marks').append(b);marks.push({ms:e.ms,title,b})}
+show(2100)}
+function show(t){bar.value=t;$('time').textContent=`${t} ms`;let f,p,state,output='STOP',held=0,pan=0,tilt=0;
+for(const e of log){if(e.ms>t)break;
+ switch(e.event){case 'input':f=e.row.frame;break;case 'pose':p=f;held=0;$('gesture').textContent=e.gesture;break;
+ case 'transition':state=e.state;break;case 'pc_terminated':state='TERMINATED';break;
+ case 'device_start':output=e.action;break;case 'device_zero':output='STOP';break;
+ case 'candidate':held=e.held_ms;break;case 'setpoint':pan=e.pan_set;tilt=e.tilt_set;break}}
+const mark=marks.filter(m=>m.ms<=t).at(-1);for(const m of marks)m.b.classList.toggle('on',m===mark);
+$('why').textContent=mark.title;$('state').textContent=state;$('out').textContent=output;$('angles').textContent=`${pan.toFixed(1)}° / ${tilt.toFixed(1)}°`;
+$('held').textContent=`${held} / 400 ms`;$('progress').value=held;
+ctx.setTransform(2,0,0,2,0,0);ctx.fillStyle='#102d37';ctx.fillRect(0,0,320,240);
+function line(a,b,c,w){ctx.beginPath();ctx.strokeStyle=c;ctx.lineWidth=w;ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke()}
+for(let i=0;i<=320;i+=20){line([0,i],[320,i],'#20404b',.5);line([i,0],[i,240],'#20404b',.5)}
+line([152,115.2],[168,115.2],'#ffd381',1);line([160,107],[160,123],'#ffd381',1);
+ctx.font='10px Consolas';ctx.fillStyle='#bee6ea';ctx.fillText('SIM   /   320 x 240',12,19);
+if(!p)return;ctx.fillText(`STREAM ${p.stream_id}   #${p.seq}    AGE ${t-p.request_ms} ms`,12,226);
+p.people.forEach((pts,i)=>{const c=i?'#ed947e':'#6be8ca';for(const [a,b] of [[0,1],[1,2],[0,3],[3,4],[4,5]])line(pts[a],pts[b],c,3);
+for(const [x,y,v] of pts){ctx.beginPath();ctx.arc(x,y,4,0,2*Math.PI);ctx.fillStyle=v<.65?'#fa6959':'white';ctx.fill()}})}
+sel.onchange=init;bar.oninput=()=>show(+bar.value);$('next').onclick=()=>show(marks.find(m=>m.ms>+bar.value)?.ms??+bar.max);$('back').onclick=()=>show(marks.filter(m=>m.ms<+bar.value).at(-1)?.ms??0);init();
+</script></html>
