@@ -6,6 +6,39 @@ from typing import Protocol
 from .core import MOVE, REFRESH, TIMEOUT, TOKEN, WATCHDOG
 
 
+def _probe_wavego(host, timeout=0.25):
+    """Return the host only when the documented JSON endpoint answers like WAVEGO."""
+    import json
+    from urllib.parse import urlencode
+    from urllib.request import urlopen
+
+    query = urlencode({"json": json.dumps({"T": 1001}, separators=(",", ":"))})
+    try:
+        with urlopen(f"http://{host}/js?{query}", timeout=timeout) as response:
+            reply = json.loads(response.read(512).decode("utf-8", "replace"))
+    except Exception:
+        return None
+    return host if isinstance(reply, dict) and reply.get("T") == 1001 else None
+
+
+def discover_wavego(prefix="192.168.137.", timeout=0.25, workers=32):
+    """Find a WAVEGO STA on the laptop hotspot after DHCP moves its address."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    pool = ThreadPoolExecutor(max_workers=workers)
+    futures = [pool.submit(_probe_wavego, f"{prefix}{n}", timeout) for n in range(2, 255)]
+    try:
+        for future in as_completed(futures):
+            host = future.result()
+            if host:
+                return host
+        return None
+    finally:
+        for future in futures:
+            future.cancel()
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 @dataclass(frozen=True)
 class Packet:
     op: str
@@ -103,6 +136,8 @@ class VirtualDog:
 class SimLink:
     """One in-flight operation. STOP cancels waiting, not already travelling packets."""
 
+    can_retarget_action = False
+
     def __init__(self, dog, emit):
         self.dog, self.emit = dog, emit
         self.online = True
@@ -193,12 +228,17 @@ class WavegoLink:
     the robot has physically completed the motion.
     """
 
+    # Each T=111 write fully specifies FB/LR, so a new hand gesture can replace
+    # the direction atomically without an old in-flight motor command.
+    can_retarget_action = True
+
     ACTIONS = {
         "STOP": {"T": 111, "FB": 0, "LR": 0},
         "HOLD": {"T": 111, "FB": 0, "LR": 0},
         "FORWARD": {"T": 111, "FB": 1, "LR": 0},
         "LEFT": {"T": 111, "FB": 0, "LR": -1},
         "RIGHT": {"T": 111, "FB": 0, "LR": 1},
+        "BACKWARD": {"T": 111, "FB": -1, "LR": 0},
     }
 
     def __init__(self, emit, endpoint, timeout=0.3):
@@ -296,6 +336,12 @@ class WavegoLink:
     def tick(self, now):
         if self.retries and now >= self.retries[0]:
             self.retries.pop(0)
+            self._try_stop(now)
+        elif not self.online and now - self.sent >= 500:
+            # The robot's control endpoint may be briefly unreachable.  Keep
+            # retrying the safe STOP command (never the last motion) so the
+            # link can recover without restarting MotionPaw.  A later fresh
+            # hand gesture is still required to authorize any new motion.
             self._try_stop(now)
         return None
 

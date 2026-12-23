@@ -1,84 +1,94 @@
-# Motion Paw · M2 手部与人体识别
+# Motion Paw
 
-**Windows x64 　|　 本地视觉推理，OpenMV 云台已接入，WAVEGO 台架接口可选启用**
+Motion Paw is a Windows desktop prototype for camera-based person tracking and gesture control of a WAVEGO Pro robot dog. Pose and hand recognition run locally on the computer. OpenMV supplies the camera stream and controls the two-axis gimbal. Robot motion remains disabled unless a WAVEGO endpoint is explicitly selected.
 
-## 手部预览
+## Current capabilities
 
-双击 **openmv.cmd** 打开 COM7，或从 **desktop.cmd** 选择摄像头、OpenMV USB 或本地录像。将手腕至指尖放进画面，先试握拳、张掌或食指上指，保持约半秒。无需选人或授权。左侧显示两只手的编号、手势、分类置信度和保持进度。蓝色和粉色骨架各含 21 个点。手指箭头只代表画面方向。模拟关键点模式没有手指图像，切回模拟模式后恢复原来的姿态按钮。
+- Preview a built-in demo, local video, computer camera, or OpenMV USB / Wi-Fi camera.
+- Detect upper-body pose and 21 hand landmarks with local MediaPipe models.
+- Track a selected person using head, hands, and upper-body detections.
+- Use one raised finger for forward, two for left turn, three for right turn, and four for backward after stable-frame confirmation and operator enablement. The older upward-index forward gesture remains supported.
+- Send WAVEGO high-level HTTP or USB/UART commands when explicitly started in robot mode.
+- Log state transitions and commands locally, with simulation, replay, and automated tests.
 
-手部识别仅供预览，张掌不执行急停。原有手臂模拟控制和空格急停仍独立生效。每帧手部坐标仅记入本地 JSONL，CSV 写入手势、得分和稳定状态。见 [手部测试记录](reports/M2_HANDS.md) 和 [样图回放截图](reports/hand_preview.png)。
+The WAVEGO adapter and gesture mapping pass automated tests. Real WAVEGO movement, direction, stopping time, and loss-of-connection behavior still require a four-feet-off-ground bench test. An HTTP response confirms that the interface replied. It does not confirm that the robot physically completed an action.
 
-## 相机目标跟随
+## Windows setup
 
-运行 **openmv.cmd** 打开 COM7 实时画面，再点击“启用相机跟随”。当前固件为 `openmv/motionpaw_follow_main.py`，P4 控制水平、P5 控制俯仰，沿用原厂驱动，范围 30°–150°。USB 首帧探测后联合发送图像请求和角度设定。JPEG 为首选，压缩异常时回退 RGB565。
+Requirements are 64-bit Windows and Python 3.11. The project includes the pose and gesture model files, so inference does not download models at runtime.
 
-头脸优先，其次手部，最后上半身。单人稳定半秒后自动锁定，多人可点击候选框选择。丢失或歧义时保持，尽量关联同一人的头、肩和手。手部短时漏检采用最长 240 ms 光流补偿，补偿结果不会触发手势动作。双手留边受镜头视场限制，无法承诺近距离双手始终入镜。超时帧会丢弃，保持云台并继续接收新帧。
+1. Clone or download this repository.
+2. Run `setup.cmd` once to create `.venv` and install the pinned dependencies.
+3. Run `desktop.cmd` for the simulation, or `video.cmd` for the bundled demo recording.
 
-本轮已经观察到双轴实际转动和真实画面目标锁定。35 秒桌面短测有效帧率中位数为 13 FPS，采样帧年龄 P95 为 237.3 ms，尚未完成计划书规定的长时和运动轮次验收。角度回报是固件设定值，没有机械角度编码器反馈。详细记录见 [本轮修复报告](reports/TRACKING_REPAIR.md)。
+The first dependency installation needs internet access. Subsequent local inference works offline.
 
-## 手臂模拟演示
+## Run modes
 
-1. 双击 **video.cmd** 打开约 20 秒的自制合成录像，等待模型载入和骨架出现。它将原始视频逐帧交给 MediaPipe，未向识别器提供动作标签。也可双击 **desktop.cmd** 进入模拟关键点模式，慢慢操作。
-2. 画面中只有一个人时，点虚线框或“选择操作者”。连续稳定 1 秒且下垂 0.5 秒后，点击“启用手势”。录像开头留了约 4.8 秒下垂准备时间。
-3. 观察候选进度、右侧虚拟输出和下方状态提示。每次动作结束都撤权。下一次动作前，请在双臂下垂期间再次点击“启用手势”。录像的动作顺序为前进、左动作、右动作、停止。演示者错过某一动作时可从头播放。
-4. 空格、红色停止键、双腕举起或窗口失焦均锁定。切换来源、拖动时间轴和重新接入也会锁定。画面恢复且手臂放下后，点击“人工复位”，重新选择并启用。录像结束后可点“重新接入 / 从头播放”。
-5. 试用真人输入时选择相机编号并点击“打开摄像头”。OpenMV 通过 USB 串口输入时，板端安装方法见 `openmv/MOTIONPAW_OPENMV.md`，再在界面输入 COM 口并点击“OpenMV USB 取流”，或运行 `openmv.cmd`。人体姿态模型运行在笔记本上，OpenMV 只采集并发送 QVGA JPEG。默认不保存原始图像，窗口关闭后释放串口。当前联合固件会控制 P4/P5 舵机，旧的相机专用固件仅用于历史排查。图传短测见 [USB 报告](reports/M2_USB.md)。
+| Command | Use |
+| --- | --- |
+| `desktop.cmd` | Start the desktop UI with simulated keypoints and virtual robot output |
+| `video.cmd` | Replay the bundled demo video through the local vision models |
+| `run.cmd --camera 0` | Open computer camera 0 |
+| `run.cmd --openmv COM7` | Read the OpenMV USB camera on COM7 |
+| `run.cmd --openmv-wifi 192.168.4.5:8081` | Read the OpenMV Wi-Fi camera (use the IP printed by the board) |
+| `run.cmd --mode replay --input samples\benchmark.avi` | Reprocess a local video |
+| `run.cmd --mode sim --fault wifi` | Run a simulated Wi-Fi failure case |
 
-| 手势 | 反应 |
-|---|---|
-| 双臂平举 | 虚拟前进 |
-| 左臂平举，右臂下垂 | 虚拟左动作 |
-| 右臂平举，左臂下垂 | 虚拟右动作 |
-| 双腕举过肩部 | 停止锁定 |
-| 自然下垂 | 中立，运动中放手即停 |
+Each run writes configuration and event logs under `runs/`. That directory is ignored by Git.
 
-左右按操作者解剖学方向判定。真机转向或横移映射待台架验证。黄色箭头仅表示二维肘腕方向，黄色十字为模拟视轴。模拟关键点模式下可用滑块移动双肩，观察两轴设定角变化。动作确认需要至少 400 ms、3 个不同帧且间隔至多 200 ms，短动上限 800 ms。人工接管先停车，在停止锁定时另点“授权点动”，按住才动，松开撤权。
+## WAVEGO Pro bench mode
 
-## 运行、测试与回放
-
-- Windows 离线完整包解压后保留目录结构，内含 runtime、源码、模型和样本。优先使用 runtime，再使用本机 .venv。开发源码包需使用 uv 或已装 Python 3.11 x64 的 py 启动器运行 setup.cmd，首次下载依赖需要网络。当前工作区已备好 .venv。
-- 运行时不联网下载模型。模型文件、校验值及修复方法见 [模型说明](models/README.md)。安装版本见 [锁定依赖](requirements-dev.lock)。请在可写目录启动。
-- 桌面每次运行在 runs/独立编号/ 异步写入 config.json、events.jsonl 和 events.csv。关键点与事件可用于回放。配置快照会写入日志，请勿将凭据放入 config.toml。真实视频只读取本地文件。摄像头不自动录像。
-- **test.cmd** 运行自动化测试和 M0 回归。**evaluate.cmd** 重测完整录像并驱动隐藏的 Qt 窗口点击授权按钮，更新 reports/M1 下的机器可读证据及截图。耗时因机器而异，报告中的本次实测值不会自动改写。
-- 录像和桌面 JSONL 回放入口如下。JSONL 通过原控制周期重算，视频回放重新推理，需人工选择及启用。
-
-~~~powershell
-.\desktop.cmd
-.\video.cmd
-.\run.cmd --desktop --camera 0
-.\run.cmd --desktop --mode replay --input samples\benchmark.avi
-.\run.cmd --mode replay --input reports\M1\session.jsonl
-.\run.cmd --mode sim --fault wifi
-~~~
-
-## 开发交接
-
-[验收与问题记录](reports/M1.md) · [桌面截图](reports/M1/video.png) · [混淆矩阵](reports/M1/matrix.csv) · [M0 使用说明](M0.md)
-
-- media.py 负责本地模型校验和视频推理。运行时采用非镜像图像，允许返回两人，只对一位清晰候选人授权。runtime.py 分离取帧、推理、控制与日志写盘。采集和推理分别使用容量 1 的最新值槽，Qt 主线程读取快照。控制目标周期 20 ms，Windows 调度存在抖动。
-- supervisor.py 为唯一运动决策入口。robot.py 默认使用虚拟机器狗，指定 `--robot` 后才连接 WAVEGO HTTP 或串口适配器。食指向上经连续帧确认后映射为前进。接口自动化测试已通过，实物前进、停止与失联保护仍待台架验收。OpenMV 已接入 USB 取流，云台双轴短测已完成。固定相机和录像使用线性投影模拟视轴，未校准的视场假设为水平 80°、垂直 60°。原始图像不会随设定角改变。
-- tools/studio.py 生成自制样本，tools/evaluate.py 逐帧评估，tools/desktop_check.py 驱动完整桌面流程。工具脚本请从工程根目录使用 python -m tools.模块名 调用。
-- 上半身动作和食指向上前进可在应用状态机中触发。后退、握手、手指导航和动态手掌动作尚未接入。相机跟随独立实现。
-
-
-### 云台低头后的恢复
-
-OpenMV 界面提供“云台回中”“抬头 10°”“低头 10°”。这些操作会关闭自动跟随，保留原有限速与 30°–150° 范围。“云台回中”将两轴设定恢复为 90°。界面显示的是板端设定回报，无机械角度编码器。恢复后可重新点击“启用相机跟随”。测试记录见 `reports/TRACKING_REPAIR.md` 的低头恢复章节。
-
-## WAVEGO 台架模式
-
-默认启动仍为模拟模式。WAVEGO 官方高层接口可通过 `T=111` 控制，前进使用 `FB=1, LR=0`，停止使用 `FB=0, LR=0`。明确指定地址后才会发送真实指令。
-
-在机器狗热点可达时启动桌面程序：
+With the laptop hosting the 2.4 GHz hotspot described below, double-click `wavego.cmd` (or run it from a terminal). It auto-discovers the robot dog's current DHCP address on the shared hotspot, then starts MotionPaw with both live devices:
 
 ```bat
-run.cmd --robot http:192.168.4.1
+wavego.cmd
+:: run.cmd --openmv-wifi 192.168.137.99:8081 --robot auto
 ```
 
-如果同时使用 OpenMV USB 相机：
+For the original single-client WAVEGO hotspot and an OpenMV connected over USB, connect the computer to `WAVEGO`, verify `http://192.168.4.1/` opens, and call `run.cmd` directly:
 
 ```bat
 run.cmd --openmv COM7 --robot http:192.168.4.1
 ```
 
-也支持串口方式，例如 `run.cmd --robot serial:COM20`。食指向上需要通过连续帧稳定确认，并且仍需完成选择操作者、人工启用和安全状态检查。每次非零动作最多持续 800 ms，动作结束自动发送停止。HTTP 200 或串口写入成功仅表示接口已响应，不能当作机器狗足端已完成动作。首次台架测试必须四足离地并记录方向、停止和断网结果。
+The default control path uses **immediate finger gestures for motion and the pose model for tracking, without letting the arms authorize an action**. With `[control] hand_auto = true`, `arm_gestures = false`, and `hand_only = false`, the PC loads both the hand detector/21-keypoint classifier and the body/face models. Operator selection, skeleton display and camera following remain available. Arm poses (`STOP`, `FORWARD`, `LEFT`, `RIGHT`, `BACKWARD`, `NEUTRAL`) are deliberately discarded by the Supervisor; only the red STOP button/Space, focus loss, timeouts or a finger action can drive the control state. Show exactly **one** hand with one to four extended fingers: one finger maps to forward, two to left, three to right, and four to backward. The first fresh frame with a recognised finger pattern (`finger_ready`) produces `hand_action` immediately; the Supervisor automatically requests hand mode and arms on that same frame without waiting for **已稳定** or a mouse click, including while a tracked operator is selected in **TRACKING**. Once the robot ARM acknowledgement arrives, the next ready hand frame enters **MOVING** with reason `hand_immediate`. The one-second motion limit still applies. On a real `WavegoLink`, changing the recognised finger count replaces the direction on the next frame immediately by sending a complete `T=111` command; simulated links follow the strict acknowledgement path. A recognised direction is held for `hand_hold_ms` (one second) across brief detection gaps, then the app stops when that hold expires or another input fault is detected.
+
+`wavego.cmd` passes `--robot auto`, which scans the laptop hotspot and validates WAVEGO's `T=1001` JSON reply, so a changed DHCP lease does not require editing the launcher. The robot must be online for the ARM handshake and actual movement. A red STOP, focus loss after tracking starts, or another non-recoverable fault latches **已停止**; click **人工复位** before showing a finger again. Transient source, inference, UI-heartbeat, and robot-link faults still stop and repeat STOP first, but when the STOP retries have finished and UI/focus/gimbal/link are healthy with a fresh frame, the state returns to unarmed **PREVIEW** (`source_recovered`) automatically. It never resumes the previous motion by itself: a newly recognised finger gesture is needed. A late or slow frame is never fed to the controller: while a real movement is active, loss of fresh control input still reaches the existing STOP path after 300 ms. In parallel, the desktop keeps showing the newest delayed frame as **仅预览** (`preview_fresh_ms = 1500`, overlays and control inputs suppressed), retries a dropped TCP stream in the background with 0.15–0.6 s backoff, including two consecutive slow reads of at least 800 ms before the 1.6 s hard deadline; it also resets the independent framing tracker on a hand-authorised anchor jump and logs a periodic `pipeline` summary plus reconnect events, so link delay, inference delay, reconnection and a true offline source remain distinguishable. See [frame resilience notes](reports/FRAME_RESILIENCE.md). In an idle, unselected **PREVIEW**, focus loss only pauses the automatic request. To save compute and hide the tracking controls again, set `hand_only = true`; this reverts to the earlier finger-only UI. To re-enable arm/upper-body gesture-to-motion mapping, set `arm_gestures = true`, and add `hand_auto = false` if you want the old manual operator/enable workflow. The documented commands are `{"T":111,"FB":1,"LR":0}`, `{"T":111,"FB":0,"LR":-1}`, `{"T":111,"FB":0,"LR":1}`, and `{"T":111,"FB":-1,"LR":0}`. Stop is `{"T":111,"FB":0,"LR":0}`. Live capture is throttled to 12 FPS to limit recognition contention. Programmatic `hand_enable` events are still accepted for scripted control. See `reports/TRACKING_DECOUPLED.md` for the current decoupled tracking/finger control, `reports/TRANSIENT_AUTO_RECOVERY.md` for automatic recovery after a camera timeout, `reports/ROBOT_TIMEOUT_LIVE_RECOVERY.md` for the later robot-link recovery and live test, and `reports/IMMEDIATE_HAND_ONLY.md` for the preceding finger-only implementation; `reports/HAND_AUTO_DEFAULT.md` and `reports/UI_MANUAL_CONTROL_FLICKER.md` are historical records of the earlier button-based workflow.
+
+For USB/UART, use an explicitly identified serial port, for example:
+
+```bat
+run.cmd --openmv COM7 --robot serial:COM20
+```
+
+Keep the robot supported with all four feet off the ground for initial motion tests. Verify the physical stop behavior and keep an independent way to remove power. The stock WAVEGO firmware's behavior after Wi-Fi loss has not been validated by this project.
+
+## OpenMV Wi-Fi camera
+
+The OpenMV H7 + WINC1500 sends JPEG frames to the PC through a **2.4 GHz hotspot hosted by the laptop** (`MotionPaw-Link`, gateway `192.168.137.1`). The stock WAVEGO access point allows only one client, so the laptop-hosted hotspot is the shared network instead. OpenMV has static address `192.168.137.99:8081`; the robot dog has also been switched to AP+STA and joins the same hotspot as a DHCP client (`.202` on 2026-12-22, `.49` a day later), while keeping its own AP at `192.168.4.1` for direct fallback; `wavego.cmd` rediscovers the current lease at launch. The robot join persisted across an ESP32 reset and answered MotionPaw's HTTP battery query. With both boards on the hotspot, the desktop simultaneously displayed live OpenMV video and reached the physical robot link (hardware STOP acknowledgements); deliberate robot motion was not exercised in that session. See [WAVEGO join record](reports/WAVEGO_WIFI.md). USB streaming is unchanged; do not run the USB and Wi-Fi firmware scripts at the same time.
+
+1. In Windows **Settings → Network & internet → Mobile hotspot**, select an Internet-connected upstream, share over WLAN, set the network band to 2.4 GHz, choose a WPA2 name/password, and switch off power saving ("turn off mobile hotspot when no devices connect") so the link stays up. The first hardware check shared Ethernet; the tested Realtek adapter also shared an active 5 GHz Wi-Fi connection while broadcasting the 2.4 GHz hotspot. Pause Windows Update on metered/tethered links where appropriate.
+2. Copy [wifi_config.example.py](openmv/wifi_config.example.py) to the OpenMV filesystem as `wifi_config.py` and fill in the local hotspot name, password and static address. This device-only file is excluded from Git. The verified configuration uses `STATIC_IP = "192.168.137.99"`, `NETMASK = "255.255.255.0"`, `GATEWAY = "192.168.137.1"`, `DNS = "192.168.137.1"`. A fixed address avoids a WINC1500 `wlan.connect` hang while waiting for DHCP. Pick an unused address in the hotspot's subnet if `192.168.137.0/24` is already in use.
+3. Deploy [motionpaw_wifi_main.py](openmv/motionpaw_wifi_main.py) to the board (the tested board boots it as `main.py`; the original USB boot script is backed up in `hardware_backup/openmv_main_before_wifi.py`). The serial log prints `MOTIONPAW_WIFI_STATIC (...)`, `MOTIONPAW_WIFI_READY 192.168.137.99 8081`, then `MOTIONPAW_WIFI_WAITING 192.168.137.99 8081`. If it prints only `MOTIONPAW_WIFI_CONNECT 1` and stays there, the WINC driver is blocked inside `connect`; replug the camera USB rather than waiting.
+4. On the PC, open the desktop camera:
+
+```bat
+run.cmd --openmv-wifi 192.168.137.99:8081
+```
+
+Or click **切换源 / 设置 → OpenMV Wi-Fi 取流** and enter host `192.168.137.99` and port `8081`. From Python the same live stream is `from motionpaw import media; capture = media.open_source("openmv:tcp:192.168.137.99:8081")`; `capture.read()` returns `(ok, frame)` with `frame` shaped `(240, 320, 3)` and `capture.release()` closes the socket. To check the transport alone, run `.venv\Scripts\python.exe -E -s -m tools.openmv_wifi_probe 192.168.137.99:8081 --frames 5 --save reports\wifi_frame.jpg`.
+
+Every request returns one fresh frame and carries the absolute pan/tilt angles. On 2026-12-22 the hardware bench check returned five 320×240 JPEG frames at about 29 fps, the desktop capture API returned valid `(240, 320, 3)` uint8 frames, and the same stream came back after a soft reset confirmed standalone boot. The TCP link is unauthenticated and unencrypted, so use it only on an isolated hotspot. The robot dog can now join the same hotspot as `192.168.137.202`; its HTTP battery query, MotionPaw client and reset persistence were verified. With both boards powered together and passed to the desktop as `--openmv-wifi 192.168.137.99:8081 --robot auto`, live camera analysis and physical robot STOP acknowledgements were observed in the same session. On 2026-12-23 the lease had changed to `192.168.137.49`, so the launcher now discovers the HTTP endpoint instead of assuming `.202`; details are in the hand-start follow-up report. A slow frame during preview is shown without pose/hand overlays and is never sent to the controller; only a fresh, fully processed frame may produce control input. The 300 ms control freshness limit, explicit finger STOP, out-of-order rejection and armed-state STOP on missing fresh input remain intact. A live TCP source retries a transient timeout or disconnect in the background with backoff while preserving the last gimbal setpoint. A transient `source_timeout`, proactive `stale`, or `inference_timeout` leaves the system in unarmed PREVIEW after healthy fresh frames return; explicit stops, focus loss after tracking starts, robot failures and other faults still need manual reset. Frame age for display, recovery thresholds, preview-only reasons and reconnect counters are separate from the control-input clock and exposed in the UI/log; see [frame resilience notes](reports/FRAME_RESILIENCE.md). The full validation history, including this follow-up, is in the [OpenMV validation record](reports/OPENMV_WIFI.md). See also [WAVEGO join record](reports/WAVEGO_WIFI.md) and [Wi-Fi 操作说明](openmv/WAVEGO_WIFI.md).
+
+## Tests and reports
+
+Run the automated suite with:
+
+```bat
+test.cmd
+```
+
+The repository contains simulation, control-state, tracking, OpenMV protocol, and WAVEGO adapter tests. Reports under `reports/` distinguish simulation results from hardware observations. Generated screenshots, run logs, caches, local environments, and package archives are excluded through `.gitignore`.
+
+See [M3 bench progress](reports/M3_ROBOT_BENCH.md), [M2 tracking results](reports/M2_TRACKING.md), and [model details](models/README.md) for implementation notes and current validation limits.

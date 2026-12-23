@@ -94,6 +94,59 @@ def test_source_time_includes_inference():
     assert events(rows, "device_zero")[0]["ms"] == 2420
 
 
+def test_late_frame_in_stopped_preview_does_not_disconnect():
+    rows = baseline(2100) + [
+        {"ms": 2200, "events": ["blur"], "frame": frame(2200)},
+        {"ms": 2300, "frame": frame(2300, "FORWARD")},
+        {"ms": 2500, "frame": frame(2200, "FORWARD")},
+        {"ms": 2520, "frame": frame(2520, "FORWARD")},
+    ]
+    sim = Simulation()
+    log = sim.run(rows)
+    assert reasons(rows)[-1] == "blur"
+    assert any(e["event"] == "reject" and e["reason"] == "stale" for e in log)
+    assert sim.pc.camera
+    assert sim.pc.state == "STOPPED"
+    assert any(e["event"] == "pose" and e["seq"] == frame(2520)["seq"] for e in log)
+
+
+def test_late_frame_in_idle_preview_is_dropped_without_stopping():
+    # No `select` yet: PREVIEW is only displaying video, with no control armed.
+    rows = [{"ms": t, "frame": frame(t)} for t in range(0, 2101, 100)]
+    rows += [
+        {"ms": 2220, "frame": frame(1900)},
+        {"ms": 2240, "frame": frame(2240)},
+    ]
+    sim = Simulation()
+    log = sim.run(rows)
+    assert any(e["event"] == "reject" and e["reason"] == "stale" for e in log)
+    # Simulation appends an explicit `exit` after the last row; nothing else
+    # is allowed to stop the idle preview during the run.
+    assert reasons(rows) == ["self_check", "exit"]
+    assert sim.pc.camera
+    assert any(e["event"] == "pose" and e["seq"] == frame(2240)["seq"] for e in log)
+
+
+def test_late_frame_while_moving_still_stops():
+    rows = baseline(2100) + [{"ms": 2200, "frame": frame(1900, "FORWARD")}]
+    sim = Simulation()
+    log = sim.run(rows)
+    assert reasons(rows)[-1] == "stale"
+    assert sim.pc.state == "STOPPED"
+    assert events(rows, "device_zero")[0]["ms"] == 2200
+
+
+def test_source_timeout_stops_but_fresh_frames_can_return():
+    rows = baseline(2100) + [{"ms": 2460, "frame": frame(2460, "FORWARD")}]
+    sim = Simulation()
+    log = sim.run(rows)
+    assert reasons(rows)[-1] == "source_timeout"
+    assert events(rows, "device_zero")[0]["ms"] == 2400
+    assert sim.pc.camera
+    assert sim.pc.state == "STOPPED"
+    assert any(e["event"] == "pose" and e["seq"] == frame(2460)["seq"] for e in log)
+
+
 def test_epoch_fence():
     rows = baseline() + [{"ms": 2400, "frame": frame(2400, "FORWARD") | {"epoch": 0}}]
     assert events(rows, "reject")[0]["reason"] == "obsolete"
@@ -128,7 +181,7 @@ def test_time_limits():
     rows = baseline(2100) + [
         {"ms": t, "frame": frame(t, "FORWARD")} for t in range(2200, 3600, 100)
     ]
-    assert [e["ms"] for e in events(rows, "device_zero")] == [2900]
+    assert [e["ms"] for e in events(rows, "device_zero")] == [3100]
     assert "motion_limit" in reasons(rows)
     rows = baseline(1600) + [{"ms": t, "frame": frame(t, dy=20)} for t in range(1700, 11700, 100)]
     assert "ready_timeout" in reasons(rows)
@@ -155,9 +208,14 @@ def test_manual_hold_and_release():
     assert reasons(rows)[-1] == "manual_release"
 
 
-def test_recovery_requires_explicit_reset():
+def test_robot_timeout_auto_recovers_after_link_returns_without_rearming():
     rows = failure("wifi") + [{"ms": 3200, "events": ["wifi_up", "enable"], "frame": frame(3200)}]
-    assert events(rows)[-1]["state"] == "STOPPED"
+    log = Simulation().run(rows)
+    transitions = [(e["ms"], e["state"], e["reason"]) for e in log if e["event"] == "transition"]
+    assert any(reason == "robot_timeout" and state == "STOPPED" for _, state, reason in transitions)
+    assert (3200, "PREVIEW", "source_recovered") in transitions
+    starts = [(e["ms"], e["action"]) for e in log if e["event"] == "device_start"]
+    assert starts == [(2100, "FORWARD")]
 
 
 @pytest.mark.parametrize(
@@ -270,3 +328,367 @@ def test_manual_authorization_is_separate():
     ]
     assert "manual_arm" not in reasons(rows)
     assert len(events(rows, "device_start")) == 1
+
+
+def test_hand_only_control_can_arm_after_explicit_enable():
+    cfg = settings()
+    cfg["control"]["hand_auto"] = False
+    rows = []
+    for t in range(0, 1600, 100):
+        rows.append({"ms": t, "frame": frame(t, "NEUTRAL")})
+    rows.append(
+        {
+            "ms": 1600,
+            "events": ["hand_enable"],
+            "frame": frame(1600, "NEUTRAL"),
+            "hands": [{"finger_count": 1, "finger_stable": True}],
+        }
+    )
+    for t in range(1700, 2200, 100):
+        rows.append(
+            {
+                "ms": t,
+                "frame": frame(t, "NEUTRAL"),
+                "hands": [{"finger_count": 1, "finger_stable": True}],
+            }
+        )
+    starts = [e for e in Simulation(cfg).run(rows) if e["event"] == "device_start"]
+    assert starts and starts[0]["action"] == "FORWARD"
+
+
+def test_hand_only_action_survives_short_detection_gap():
+    cfg = settings()
+    cfg["control"]["hand_auto"] = False
+    rows = []
+    for t in range(0, 1600, 100):
+        rows.append({"ms": t, "frame": frame(t, "NEUTRAL")})
+    rows.append(
+        {
+            "ms": 1600,
+            "events": ["hand_enable"],
+            "frame": frame(1600, "NEUTRAL"),
+            "hands": [{"finger_count": 1, "finger_stable": True}],
+        }
+    )
+    for t in range(1700, 2400, 100):
+        rows.append({"ms": t, "frame": frame(t, "NEUTRAL")})
+    log = Simulation(cfg).run(rows)
+    starts = [e for e in log if e["event"] == "device_start"]
+    assert starts and starts[0]["action"] == "FORWARD"
+    assert not any(e.get("reason") == "target_lost" for e in log)
+
+
+def test_hand_enable_click_between_camera_frames_is_not_lost():
+    """A click lands on a scheduler tick, not necessarily on a frame tick."""
+    cfg = settings()
+    cfg["control"]["hand_auto"] = False
+    rows = [{"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(0, 1600, 100)]
+    hand = [{"finger_count": 1, "finger_stable": True}]
+    rows.append({"ms": 1600, "frame": frame(1600, "NEUTRAL"), "hands": hand})
+    rows.append({"ms": 1620, "events": ["hand_enable"]})
+    for t in range(1720, 2500, 100):
+        rows.append({"ms": t, "frame": frame(t, "NEUTRAL"), "hands": hand})
+    starts = [e for e in Simulation(cfg).run(rows) if e["event"] == "device_start"]
+    assert starts and starts[0]["action"] == "FORWARD"
+
+
+def test_hand_enable_request_expires_without_a_fresh_pose():
+    cfg = settings()
+    cfg["control"]["hand_auto"] = False
+    rows = [{"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(0, 1600, 100)]
+    rows.append({"ms": 1600, "frame": frame(1600, "NEUTRAL")})
+    rows.append({"ms": 1620, "events": ["hand_enable"]})
+    hand = [{"finger_count": 1, "finger_stable": True}]
+    for t in range(2720, 3300, 100):
+        rows.append({"ms": t, "frame": frame(t, "NEUTRAL"), "hands": hand})
+    assert not [e for e in Simulation(cfg).run(rows) if e["event"] == "device_start"]
+
+
+def test_stable_finger_auto_starts_hand_control_by_default():
+    rows = []
+    for t in range(0, 1600, 100):
+        rows.append({"ms": t, "frame": frame(t, "NEUTRAL")})
+    hand = [{"finger_count": 1, "finger_stable": True}]
+    for t in range(1600, 2400, 100):
+        rows.append({"ms": t, "frame": frame(t, "NEUTRAL"), "hands": hand})
+    log = Simulation().run(rows)
+    starts = [e for e in log if e["event"] == "device_start"]
+    assert starts and starts[0]["action"] == "FORWARD"
+    assert any(
+        e["event"] == "transition" and e["state"] == "READY" and e["reason"] == "enabled"
+        for e in log
+    )
+
+
+def test_unconfirmed_finger_geometry_does_not_auto_start_hand_control():
+    rows = []
+    for t in range(0, 2400, 100):
+        rows.append(
+            {
+                "ms": t,
+                "frame": frame(t, "NEUTRAL"),
+                "hands": [{"finger_count": 1, "finger_stable": False}],
+            }
+        )
+    assert not events(rows, "device_start")
+
+
+@pytest.mark.parametrize(
+    "count, action",
+    [(1, "FORWARD"), (2, "LEFT"), (3, "RIGHT"), (4, "BACKWARD")],
+)
+def test_ready_finger_auto_starts_immediately_without_stability_wait(count, action):
+    rows = [{"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(0, 1600, 100)]
+    hand = [{"finger_count": count, "finger_ready": True, "finger_stable": False}]
+    rows.append({"ms": 1600, "frame": frame(1600, "NEUTRAL"), "hands": hand})
+    log = Simulation().run(rows)
+    starts = [e for e in log if e["event"] == "device_start"]
+    assert [(e["ms"], e["action"]) for e in starts] == [(1600, action)]
+    assert any(
+        e["event"] == "transition" and e["state"] == "MOVING" and e["reason"] == "hand_immediate"
+        for e in log
+    )
+    assert not any(e["event"] == "candidate" for e in log)
+
+
+def test_hand_only_must_be_boolean(tmp_path):
+    from motionpaw.core import ROOT
+
+    path = tmp_path / "invalid-hand-only.toml"
+    path.write_text(
+        (ROOT / "config.toml").read_text().replace("hand_only = false", 'hand_only = "yes"')
+    )
+    with pytest.raises(ValueError, match="hand_only"):
+        settings(path)
+
+
+def test_arm_gestures_must_be_boolean(tmp_path):
+    from motionpaw.core import ROOT
+
+    path = tmp_path / "invalid-arm-gestures.toml"
+    path.write_text(
+        (ROOT / "config.toml").read_text().replace("arm_gestures = false", 'arm_gestures = "yes"')
+    )
+    with pytest.raises(ValueError, match="arm_gestures"):
+        settings(path)
+
+
+def test_arm_gestures_can_be_disabled_while_hand_actions_still_start():
+    cfg = settings()
+    assert cfg["control"]["hand_only"] is False
+    assert cfg["control"]["arm_gestures"] is False
+    logs = Simulation(arm_gestures=False).run(baseline(action="FORWARD"))
+    assert not [e for e in logs if e["event"] == "device_start"]
+    rows = [{"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(0, 1600, 100)]
+    hand = [{"finger_count": 2, "finger_ready": True}]
+    rows.append({"ms": 1600, "frame": frame(1600, "NEUTRAL"), "hands": hand})
+    logs = Simulation(arm_gestures=False).run(rows)
+    starts = [e for e in logs if e["event"] == "device_start"]
+    assert [(e["ms"], e["action"]) for e in starts] == [(1600, "LEFT")]
+
+
+def test_finger_action_starts_immediately_while_tracking_with_arm_gestures_disabled():
+    rows = []
+    for t in range(0, 3000, 20):
+        row = {"ms": t, "frame": frame(t, "NEUTRAL")}
+        if t == 0:
+            row["events"] = ["select"]
+        if t >= 1600:
+            row["hands"] = [{"finger_count": 2, "finger_ready": True, "finger_stable": False}]
+        rows.append(row)
+    logs = Simulation(arm_gestures=False).run(rows)
+    states = [(e["ms"], e["state"], e["reason"]) for e in logs if e["event"] == "transition"]
+    assert states[:3] == [
+        (0, "PREVIEW", "self_check"),
+        (1000, "TRACKING", "locked"),
+        (1600, "READY", "enabled"),
+    ]
+    assert any(
+        (e["ms"], e["state"], e["reason"]) == (1600, "MOVING", "hand_immediate")
+        for e in logs
+        if e["event"] == "transition"
+    )
+    assert [(e["ms"], e["action"]) for e in logs if e["event"] == "device_start"][0] == (1600, "LEFT")
+
+
+def test_stop_gesture_in_idle_preview_does_not_latch_stopped():
+    rows = [{"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(0, 900, 100)]
+    rows.append({"ms": 900, "frame": frame(900, "STOP")})
+    hand = [{"finger_count": 1, "finger_stable": True}]
+    rows.extend(
+        {"ms": t, "frame": frame(t, "NEUTRAL"), "hands": hand}
+        for t in range(1000, 2600, 100)
+    )
+    log = Simulation().run(rows)
+    assert "gesture_stop" not in [e["reason"] for e in log if e["event"] == "transition"]
+    starts = [e for e in log if e["event"] == "device_start"]
+    assert starts and starts[0]["action"] == "FORWARD"
+    assert not [e for e in log if e["event"] == "command" and e["action"] == "STOP" and e["ms"] == 900]
+
+
+def test_auto_hand_rearms_after_manual_reset_without_hand_enable_button():
+    rows = [{"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(0, 1600, 100)]
+    hand = [{"finger_count": 1, "finger_stable": True}]
+    rows.extend(
+        {"ms": t, "frame": frame(t, "NEUTRAL"), "hands": hand}
+        for t in range(1600, 2300, 100)
+    )
+    rows.append({"ms": 2300, "frame": frame(2300, "NEUTRAL"), "hands": hand, "events": ["blur"]})
+    rows.append({"ms": 2320, "events": ["focus", "reset"]})
+    rows.extend(
+        {"ms": t, "frame": frame(t, "NEUTRAL"), "hands": hand}
+        for t in range(2400, 3300, 100)
+    )
+    log = Simulation().run(rows)
+    starts = [e for e in log if e["event"] == "device_start"]
+    assert len(starts) >= 2
+    assert any(e["event"] == "transition" and e["state"] == "STOPPED" for e in log)
+    assert any(e["event"] == "transition" and e["state"] == "PREVIEW" for e in log)
+
+
+def test_hand_auto_false_disables_finger_auto_start():
+    cfg = settings()
+    cfg["control"]["hand_auto"] = False
+    rows = []
+    hand = [{"finger_count": 1, "finger_stable": True}]
+    for t in range(0, 2400, 100):
+        rows.append({"ms": t, "frame": frame(t, "NEUTRAL"), "hands": hand})
+    log = Simulation(cfg).run(rows)
+    assert not [e for e in log if e["event"] == "device_start"]
+
+
+def test_blur_in_idle_preview_keeps_preview_and_blocks_auto_until_focus():
+    hand = [{"finger_count": 1, "finger_stable": True}]
+    rows = []
+    for t in range(0, 1800, 100):
+        row = {"ms": t, "frame": frame(t, "NEUTRAL")}
+        if t >= 200:
+            row["hands"] = hand
+        if t == 100:
+            row["events"] = ["blur"]
+        if t == 900:
+            row["events"] = ["focus"]
+        rows.append(row)
+    sim = Simulation()
+    log = sim.run(rows)
+    starts = [e for e in log if e["event"] == "device_start"]
+    assert starts and starts[0]["ms"] >= 900
+    assert not [e for e in starts if e["ms"] < 900]
+    assert not [e for e in log if e["event"] == "transition" and e["reason"] == "blur"]
+
+
+def test_explicit_hand_enable_while_unfocused_is_ignored():
+    cfg = settings()
+    cfg["control"]["hand_auto"] = False
+    hand = [{"finger_count": 1, "finger_stable": True}]
+    rows = [{"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(0, 1600, 100)]
+    rows[1]["events"] = ["blur"]
+    rows[2].update(hands=hand, events=["hand_enable"])
+    for row in rows[3:]:
+        row["hands"] = hand
+    log = Simulation(cfg).run(rows)
+    assert not [e for e in log if e["event"] == "device_start"]
+    assert not [e for e in log if e["event"] == "transition" and e["reason"] == "blur"]
+
+
+def test_hand_auto_must_be_boolean(tmp_path):
+    from motionpaw.core import ROOT
+
+    path = tmp_path / "invalid-auto.toml"
+    path.write_text(
+        (ROOT / "config.toml").read_text().replace("hand_auto = true", 'hand_auto = "yes"')
+    )
+    with pytest.raises(ValueError, match="hand_auto"):
+        settings(path)
+
+
+def test_reset_click_between_camera_frames_is_not_lost():
+    rows = baseline(2100) + [
+        {"ms": 2200, "events": ["blur"]},
+        {"ms": 2220, "events": ["focus"]},
+        {"ms": 2240, "events": ["reset"]},
+    ]
+    rows.extend({"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(2260, 2800, 20))
+    assert any(e["reason"] == "reset" for e in events(rows, "transition"))
+
+
+def test_source_timeout_auto_recovers_to_preview_without_rearming():
+    rows = baseline(2100) + [
+        {"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(2460, 3101, 100)
+    ]
+    log = Simulation().run(rows)
+    transitions = [(e["ms"], e["state"], e["reason"]) for e in log if e["event"] == "transition"]
+    starts = [(e["ms"], e["action"]) for e in log if e["event"] == "device_start"]
+    assert (2400, "STOPPED", "source_timeout") in transitions
+    assert (2600, "PREVIEW", "source_recovered") in transitions
+    assert [(e["ms"], e["state"]) for e in log if e["event"] == "device_zero"] == [(2400, "STOPPED")]
+    assert starts == [(2100, "FORWARD")]
+    assert not any(e.get("reason") == "reset" for e in log if e["event"] == "transition")
+
+
+def test_hand_gesture_restarts_after_auto_recovery_without_reset():
+    rows = baseline(2100) + [
+        {"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(2460, 2701, 100)
+    ]
+    hand = [{"finger_count": 2, "finger_ready": True, "finger_stable": False}]
+    rows.extend(
+        {"ms": t, "frame": frame(t, "NEUTRAL"), "hands": hand}
+        for t in range(2700, 3601, 100)
+    )
+    log = Simulation().run(rows)
+    starts = [(e["ms"], e["action"]) for e in log if e["event"] == "device_start"]
+    transitions = [(e["ms"], e["state"], e["reason"]) for e in log if e["event"] == "transition"]
+    assert starts == [(2100, "FORWARD"), (2700, "LEFT")]
+    assert (2600, "PREVIEW", "source_recovered") in transitions
+    assert (2700, "READY", "enabled") in transitions
+    assert (2700, "MOVING", "hand_immediate") in transitions
+    assert not any(e.get("reason") == "reset" for e in log if e["event"] == "transition")
+
+
+def test_explicit_stop_during_recovery_wait_keeps_manual_reset():
+    rows = baseline(2100) + [
+        {"ms": 2460, "frame": frame(2460, "NEUTRAL"), "events": ["stop"]},
+        {"ms": 2560, "frame": frame(2560, "NEUTRAL")},
+        {"ms": 2700, "frame": frame(2700, "NEUTRAL")},
+        {"ms": 2900, "frame": frame(2900, "NEUTRAL")},
+    ]
+    sim = Simulation()
+    log = sim.run(rows)
+    assert not any(e.get("reason") == "source_recovered" for e in log if e["event"] == "transition")
+    assert sim.pc.state == "STOPPED"
+
+
+def test_ui_heartbeat_hiccup_auto_recovers_to_preview():
+    rows = []
+    for t in range(0, 1900, 100):
+        row = {"ms": t, "frame": frame(t, "NEUTRAL")}
+        if t == 1000:
+            row["events"] = ["ui_hang"]
+        if t == 1500:
+            row["events"] = ["ui_resume"]
+        rows.append(row)
+    log = Simulation().run(rows)
+    transitions = [(e["ms"], e["state"], e["reason"]) for e in log if e["event"] == "transition"]
+    assert (1300, "STOPPED", "ui_timeout") in transitions
+    assert (1600, "PREVIEW", "source_recovered") in transitions
+    assert not [e for e in log if e["event"] == "device_start"]
+    assert not any(e.get("reason") == "reset" for e in log if e["event"] == "transition")
+
+
+def test_ui_heartbeat_resume_requires_a_new_hand_gesture_to_move():
+    rows = []
+    for t in range(0, 2200, 100):
+        row = {"ms": t, "frame": frame(t, "NEUTRAL")}
+        if t == 1000:
+            row["events"] = ["ui_hang"]
+        if t == 1500:
+            row["events"] = ["ui_resume"]
+        rows.append(row)
+    hand = [{"finger_count": 2, "finger_ready": True, "finger_stable": False}]
+    rows.extend(
+        {"ms": t, "frame": frame(t, "NEUTRAL"), "hands": hand} for t in range(2200, 2601, 100)
+    )
+    log = Simulation().run(rows)
+    starts = [(e["ms"], e["action"]) for e in log if e["event"] == "device_start"]
+    assert starts == [(2200, "LEFT")]
+    assert not [e for e in log if e["event"] == "device_start" and e["ms"] < 2200]

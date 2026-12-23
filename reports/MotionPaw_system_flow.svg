@@ -1,0 +1,344 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1320" viewBox="0 0 1920 1320" role="img" aria-labelledby="flow-title flow-desc">
+  <title id="flow-title">MotionPaw 系统流程图</title>
+  <desc id="flow-desc">系统工程视角的 MotionPaw 本地手势控制闭环：操作者、OpenMV 相机、本地视觉理解、Supervisor 安全监督、WAVEGO 执行，以及反馈、边界和验证。</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F5F8FA"/>
+      <stop offset="1" stop-color="#EAF2F6"/>
+    </linearGradient>
+    <linearGradient id="navy" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0D293F"/>
+      <stop offset="1" stop-color="#183F58"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.15" fill="#97BBCB" opacity=".42"/>
+    </pattern>
+    <filter id="shadow" x="-12%" y="-12%" width="124%" height="132%">
+      <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#17384D" flood-opacity=".09"/>
+    </filter>
+    <filter id="nodeShadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#17384D" flood-opacity=".08"/>
+    </filter>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8.5" markerHeight="8.5" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#1686BB"/>
+    </marker>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#8DDCE4"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#D97A2B"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#D8495B"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#6EE7B7"/>
+    </marker>
+  </defs>
+
+  <style>
+    text { font-family: 'Microsoft YaHei', 'Microsoft YaHei UI', 'Noto Sans SC', sans-serif; }
+    .zh { font-family: 'Microsoft YaHei', 'Microsoft YaHei UI', 'Noto Sans SC', sans-serif; }
+    .en { font-family: 'Bahnschrift', 'Segoe UI', sans-serif; }
+    .mono { font-family: 'Consolas', 'Cascadia Mono', monospace; }
+    .kicker { font-family: 'Bahnschrift', 'Segoe UI', sans-serif; font-size: 17px; font-weight: 600; letter-spacing: 2.3px; }
+    .stage { font-size: 24px; font-weight: 700; }
+    .card-title { font-size: 23px; font-weight: 700; fill: #133148; }
+    .body { fill: #335469; }
+  </style>
+
+  <!-- canvas + header -->
+  <rect width="1920" height="1320" fill="url(#bg)"/>
+  <rect width="1920" height="1320" fill="url(#dots)" opacity=".56"/>
+  <rect x="48" y="30" width="1824" height="150" rx="28" fill="url(#navy)"/>
+  <circle cx="1812" cy="22" r="190" fill="#66D8F5" opacity=".055"/>
+  <circle cx="1600" cy="184" r="128" fill="#35D0C7" opacity=".045"/>
+  <rect x="84" y="53" width="34" height="4" rx="2" fill="#55D5EB"/>
+  <text x="130" y="60" class="kicker" fill="#78DDF5">SYSTEMS ENGINEERING  /  FUNCTIONAL CONTROL LOOP</text>
+  <text x="84" y="121" font-size="58" font-weight="700" fill="#FFFFFF">MotionPaw 系统流程图</text>
+  <text x="87" y="154" font-size="20" fill="#B9D5E3">系统工程视角 · 从操作者手势到四足平台的受控闭环</text>
+  <text x="1836" y="75" text-anchor="end" class="kicker" font-size="15" fill="#68D7F0">SYSTEM OF INTEREST  /  01</text>
+  <text x="1836" y="111" text-anchor="end" font-size="25" font-weight="700" fill="#FFFFFF">端侧协同 · 本地手势控制</text>
+  <text x="1836" y="144" text-anchor="end" font-size="17" fill="#A9CBDE">操作者 → OpenMV → MotionPaw → WAVEGO</text>
+
+  <!-- ============================================================ -->
+  <!-- A : Operational loop                                         -->
+  <!-- ============================================================ -->
+  <rect x="48" y="200" width="1400" height="770" rx="26" fill="#FCFEFF" stroke="#CFDFE8" filter="url(#shadow)"/>
+  <text x="84" y="239" class="kicker" fill="#1686BB">A  /  OPERATIONAL LOOP</text>
+  <text x="84" y="279" font-size="31" font-weight="700" fill="#102B43">运行闭环</text>
+  <text x="243" y="277" font-size="18" fill="#597186">每个动作都先经过监督，而不是从模型直达电机</text>
+
+  <!-- legend -->
+  <g font-size="15" fill="#415F72">
+    <line x1="990" y1="266" x2="1023" y2="266" stroke="#1686BB" stroke-width="3" marker-end="url(#arrow-blue)"/>
+    <text x="1032" y="271">数据 / 指令</text>
+    <line x1="1163" y1="266" x2="1196" y2="266" stroke="#D97A2B" stroke-width="2.6" stroke-dasharray="7 5" marker-end="url(#arrow-amber)"/>
+    <text x="1205" y="271">反馈 / 复位</text>
+    <line x1="1325" y1="266" x2="1354" y2="266" stroke="#D8495B" stroke-width="2.8" marker-end="url(#arrow-red)"/>
+    <text x="1364" y="271">安全闭锁</text>
+  </g>
+
+  <!-- column tints + headers -->
+  <rect x="76" y="302" width="286" height="598" rx="22" fill="#EFF8FD" stroke="#C7E0EE"/>
+  <text x="337" y="347" text-anchor="end" class="en" font-size="60" font-weight="700" fill="#1686BB" opacity=".12">01</text>
+  <text x="96" y="341" class="stage" fill="#12678E">感知 <tspan class="en" font-size="15" font-weight="600" letter-spacing="1.5">SENSE</tspan></text>
+  <text x="96" y="365" font-size="15" fill="#5B7486">物理世界 → 图像帧</text>
+
+  <rect x="390" y="302" width="310" height="598" rx="22" fill="#EEF9F7" stroke="#BFE1DA"/>
+  <text x="681" y="347" text-anchor="end" class="en" font-size="60" font-weight="700" fill="#0E8C8A" opacity=".11">02</text>
+  <text x="410" y="341" class="stage" fill="#0E7878">理解 <tspan class="en" font-size="15" font-weight="600" letter-spacing="1.5">PERCEIVE</tspan></text>
+  <text x="410" y="365" font-size="15" fill="#57807D">本地推理 → 候选意图</text>
+
+  <rect x="728" y="302" width="352" height="598" rx="22" fill="#EAF5FB" stroke="#B6D9EB"/>
+  <text x="1061" y="347" text-anchor="end" class="en" font-size="60" font-weight="700" fill="#0A6D98" opacity=".11">03</text>
+  <text x="748" y="341" class="stage" fill="#0A6D98">监督 <tspan class="en" font-size="15" font-weight="600" letter-spacing="1.5">SUPERVISE</tspan></text>
+  <text x="748" y="365" font-size="15" fill="#557B91">授权裁决 → 安全状态机</text>
+
+  <rect x="1108" y="302" width="312" height="598" rx="22" fill="#FBF6EC" stroke="#E6D2B4"/>
+  <text x="1401" y="347" text-anchor="end" class="en" font-size="60" font-weight="700" fill="#B36A21" opacity=".10">04</text>
+  <text x="1128" y="341" class="stage" fill="#9A5A19">执行 <tspan class="en" font-size="15" font-weight="600" letter-spacing="1.5">ACT</tspan></text>
+  <text x="1128" y="365" font-size="15" fill="#876D54">授权之后才有动作</text>
+
+  <!-- 01 : operator -> OpenMV -->
+  <rect x="96" y="386" width="246" height="60" rx="30" fill="#FFFFFF" stroke="#1686BB" stroke-width="1.8" stroke-dasharray="6 5" filter="url(#nodeShadow)"/>
+  <text x="219" y="424" text-anchor="middle" font-size="22" font-weight="700" fill="#15364E">操作者（外部）</text>
+  <line x1="219" y1="446" x2="219" y2="485" stroke="#1686BB" stroke-width="3" marker-end="url(#arrow-blue)"/>
+  <text x="234" y="471" font-size="15" fill="#466577">手势 / 上半身</text>
+
+  <rect x="96" y="492" width="246" height="160" rx="18" fill="#FFFFFF" stroke="#9FCFE7" filter="url(#nodeShadow)"/>
+  <rect x="118" y="511" width="4" height="33" rx="2" fill="#1686BB"/>
+  <text x="132" y="535" font-size="23" font-weight="700" fill="#133148">OpenMV Cam H7</text>
+  <text x="132" y="556" font-size="14" fill="#5B7486">边缘相机 + 两轴云台</text>
+  <line x1="118" y1="571" x2="322" y2="571" stroke="#DBEAF2"/>
+  <text x="118" y="596" font-size="15.5" fill="#294D64">JPEG 320×240 · 抓拍编号</text>
+  <text x="118" y="623" font-size="15.5" fill="#294D64">云台反馈 30°–150°</text>
+
+  <rect x="96" y="666" width="246" height="88" rx="18" fill="#DDF3FD" stroke="#8BCDEB"/>
+  <text x="118" y="693" font-size="18" font-weight="700" fill="#145D7F">MotionPaw-Link</text>
+  <text x="118" y="716" font-size="14" fill="#356C87">2.4 GHz 热点 · 笔记本共享</text>
+  <text x="118" y="738" class="mono" font-size="12.5" fill="#356C87">192.168.137.1 → .99:8081</text>
+
+  <!-- 02 : perception -->
+  <rect x="410" y="386" width="270" height="124" rx="18" fill="#FFFFFF" stroke="#8FD6CF" filter="url(#nodeShadow)"/>
+  <text x="430" y="422" class="card-title" fill="#123D48">姿态与人体</text>
+  <text x="660" y="420" text-anchor="end" class="en" font-size="16" font-weight="600" fill="#0F8B8D">Pose</text>
+  <text x="430" y="459" font-size="16" fill="#315A63">上半身关键点 · 操作者锁定</text>
+  <text x="430" y="488" font-size="16" fill="#315A63">肩 / 腕坐标 → 云台目标</text>
+
+  <rect x="410" y="526" width="270" height="166" rx="18" fill="#FFFFFF" stroke="#8FD6CF" filter="url(#nodeShadow)"/>
+  <text x="430" y="559" class="card-title" fill="#123D48">手部动作识别</text>
+  <text x="660" y="558" text-anchor="end" class="en" font-size="16" font-weight="600" fill="#0F8B8D">Hands</text>
+  <text x="430" y="593" font-size="16" fill="#315A63">21 个关键点 · 稳定指型</text>
+  <rect x="430" y="608" width="57" height="34" rx="10" fill="#DDF3EF" stroke="#8BD5CA"/>
+  <text x="458.5" y="631" text-anchor="middle" font-size="16" font-weight="700" fill="#0D6160">1 前</text>
+  <rect x="493" y="608" width="57" height="34" rx="10" fill="#DDF3EF" stroke="#8BD5CA"/>
+  <text x="521.5" y="631" text-anchor="middle" font-size="16" font-weight="700" fill="#0D6160">2 左</text>
+  <rect x="556" y="608" width="57" height="34" rx="10" fill="#DDF3EF" stroke="#8BD5CA"/>
+  <text x="584.5" y="631" text-anchor="middle" font-size="16" font-weight="700" fill="#0D6160">3 右</text>
+  <rect x="619" y="608" width="57" height="34" rx="10" fill="#DDF3EF" stroke="#8BD5CA"/>
+  <text x="647.5" y="631" text-anchor="middle" font-size="16" font-weight="700" fill="#0D6160">4 后</text>
+  <text x="430" y="674" font-size="14" fill="#527773">手部模式：稳定保持 1 s</text>
+
+  <rect x="410" y="716" width="270" height="145" rx="18" fill="#DDF3EF" opacity=".58"/>
+  <text x="430" y="746" class="en" font-size="12" font-weight="600" letter-spacing="1.4" fill="#4A7D79">INFERENCE OUTPUT</text>
+  <text x="430" y="778" font-size="17" font-weight="700" fill="#175D5B">只产出候选，不直接授权</text>
+  <text x="430" y="806" font-size="15" fill="#3E6F6B">gesture / fingers / keypoints</text>
+  <text x="430" y="833" font-size="15" fill="#3E6F6B">→ 交由 03 监督器裁决</text>
+
+  <!-- 03 : supervisor card -->
+  <rect x="748" y="386" width="312" height="392" rx="22" fill="#102B43" stroke="#1D526E" filter="url(#shadow)"/>
+  <circle cx="1034" cy="416" r="22" fill="#17445E" opacity=".7"/>
+  <path d="M1026 406 L1042 416 L1026 426 Z" fill="#6BE0F1"/>
+  <text x="772" y="423" class="en" font-size="13" font-weight="600" letter-spacing="1.7" fill="#6ED8F3">CONTROL AUTHORITY</text>
+  <text x="772" y="466" class="en" font-size="35" font-weight="700" fill="#FFFFFF">Supervisor</text>
+  <text x="772" y="493" font-size="16.5" fill="#B6D9E8">安全监督器 · 唯一运动授权中心</text>
+  <line x1="772" y1="509" x2="1036" y2="509" stroke="#28516A"/>
+
+  <circle cx="784" cy="537" r="11" fill="#1B526B"/>
+  <text x="784" y="542" text-anchor="middle" class="en" font-size="13" font-weight="600" fill="#8FE5F4">1</text>
+  <text x="806" y="542" font-size="18" font-weight="700" fill="#80E2F5">显式授权</text>
+  <text x="806" y="562" font-size="15" fill="#C2DBE7">选人 1s → 中性 0.5s → enable</text>
+  <line x1="806" y1="572" x2="1034" y2="572" stroke="#23465C"/>
+
+  <circle cx="784" cy="594" r="11" fill="#1B526B"/>
+  <text x="784" y="599" text-anchor="middle" class="en" font-size="13" font-weight="600" fill="#8FE5F4">2</text>
+  <text x="806" y="599" font-size="18" font-weight="700" fill="#80E2F5">稳定确认</text>
+  <text x="806" y="619" font-size="15" fill="#C2DBE7">同手势 ≥3 帧 · 持续 400 ms</text>
+  <line x1="806" y1="629" x2="1034" y2="629" stroke="#23465C"/>
+
+  <circle cx="784" cy="651" r="11" fill="#1B526B"/>
+  <text x="784" y="656" text-anchor="middle" class="en" font-size="13" font-weight="600" fill="#8FE5F4">3</text>
+  <text x="806" y="656" font-size="18" font-weight="700" fill="#80E2F5">在线监管</text>
+  <text x="806" y="676" font-size="15" fill="#C2DBE7">帧龄 &lt;300 ms · 心跳 ≤300 ms</text>
+  <line x1="806" y1="686" x2="1034" y2="686" stroke="#23465C"/>
+
+  <circle cx="784" cy="708" r="11" fill="#5D2B3A"/>
+  <text x="784" y="713" text-anchor="middle" class="en" font-size="13" font-weight="600" fill="#FFC1B5">4</text>
+  <text x="806" y="713" font-size="18" font-weight="700" fill="#FFB6A6">故障闭锁</text>
+  <text x="806" y="733" font-size="15" fill="#F0CAD0">急停 / 失焦 / 超时 / 断链 → STOP</text>
+  <line x1="772" y1="744" x2="1036" y2="744" stroke="#28516A"/>
+  <text x="904" y="765" text-anchor="middle" font-size="16.5" font-weight="700" fill="#7DE1EE">默认拒绝 · 失效即停</text>
+
+  <rect x="748" y="795" width="312" height="92" rx="16" fill="#FFFFFF" stroke="#B6D9EB" filter="url(#nodeShadow)"/>
+  <text x="768" y="820" class="en" font-size="12" font-weight="600" letter-spacing="1.3" fill="#51839C">EVENT INTAKE  /  OUTPUT</text>
+  <text x="768" y="845" font-size="14" fill="#294F65">入：select · enable · hand_enable · reset</text>
+  <text x="768" y="868" font-size="14" fill="#294F65">出：state / reason / action / frame age → UI</text>
+
+  <!-- 04 : runtime -> WAVEGO -->
+  <rect x="1128" y="386" width="272" height="150" rx="18" fill="#FFFFFF" stroke="#D8B98A" filter="url(#nodeShadow)"/>
+  <rect x="1150" y="407" width="4" height="31" rx="2" fill="#B36A21"/>
+  <text x="1164" y="431" font-size="23" font-weight="700" fill="#2D4251">Runtime · Link</text>
+  <text x="1150" y="461" font-size="15.5" fill="#5D5545">20 ms 调度 · 100 ms 刷新</text>
+  <text x="1150" y="487" font-size="15.5" fill="#5D5545">ack 120 ms 超时 · 看门狗 350 ms</text>
+  <text x="1150" y="516" font-size="15.5" fill="#5D5545">指令串行化 · 状态发布</text>
+
+  <line x1="1264" y1="536" x2="1264" y2="571" stroke="#B36A21" stroke-width="3" marker-end="url(#arrow-amber)"/>
+  <text x="1280" y="561" font-size="14.5" fill="#8A551D">授权动作 UPDATE</text>
+
+  <rect x="1128" y="574" width="272" height="164" rx="18" fill="#142F46" stroke="#1D4C6A" filter="url(#shadow)"/>
+  <text x="1150" y="610" font-size="24" font-weight="700" fill="#FFFFFF">WAVEGO Pro</text>
+  <text x="1150" y="634" font-size="14" fill="#BBD7E5">四足平台 · 192.168.137.202</text>
+  <line x1="1150" y1="648" x2="1378" y2="648" stroke="#2A5068"/>
+  <text x="1150" y="674" class="mono" font-size="17" fill="#8DE1F0">T=111 · FB / LR</text>
+  <text x="1150" y="704" font-size="15" fill="#E9F2F8">前进 / 左转 / 右转 / 后退 / STOP</text>
+
+  <line x1="1264" y1="738" x2="1264" y2="766" stroke="#B36A21" stroke-width="3" marker-end="url(#arrow-amber)"/>
+
+  <rect x="1128" y="770" width="272" height="110" rx="18" fill="#FFF1DA" stroke="#E6B778"/>
+  <!-- small quadruped silhouette -->
+  <g stroke="#9A5A19" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <rect x="1148" y="802" width="62" height="24" rx="12" fill="#F6C784" stroke="none"/>
+    <path d="M1162 826 L1158 842 M1182 826 L1186 842 M1198 826 L1194 842 M1217 822 L1224 839"/>
+    <circle cx="1215" cy="795" r="4.5" fill="#9A5A19" stroke="none"/>
+  </g>
+  <text x="1238" y="808" font-size="20" font-weight="700" fill="#6B3E10">物理运动</text>
+  <text x="1238" y="832" font-size="15" fill="#7B511F">四足步态 / 转向</text>
+  <text x="1238" y="854" font-size="14" fill="#8C5C26">ack ≠ 动作完成证明</text>
+
+  <!-- horizontal feeds into supervisor -->
+  <line x1="680" y1="449" x2="744" y2="449" stroke="#0F8B8D" stroke-width="3" marker-end="url(#arrow-blue)"/>
+  <line x1="680" y1="605" x2="744" y2="605" stroke="#0F8B8D" stroke-width="3" marker-end="url(#arrow-blue)"/>
+
+  <!-- exit from supervisor to runtime -->
+  <line x1="1060" y1="555" x2="1124" y2="555" stroke="#1686BB" stroke-width="3.1" marker-end="url(#arrow-blue)"/>
+  <rect x="1058" y="522" width="69" height="25" rx="10" fill="#EAF5FB" stroke="#B6D9EB"/>
+  <text x="1092.5" y="539" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0A6D98">授权动作</text>
+
+  <!-- gimbal feedback loop (amber dashed) -->
+  <path d="M748 740 H712 V922 H88 V548 H94" fill="none" stroke="#D97A2B" stroke-width="2.5" stroke-dasharray="8 6" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
+  <rect x="289" y="905" width="470" height="29" rx="14.5" fill="#FFF8EE" stroke="#E8C69D"/>
+  <text x="524" y="925" text-anchor="middle" font-size="14.5" font-weight="600" fill="#8A551D">云台反馈：目标中心 → 限位 / setpoint → OpenMV</text>
+
+  <!-- robot acknowledgement arrow -->
+  <path d="M1400 660 H1417 Q1424 660 1424 653 V444 Q1424 437 1417 437 H1404" fill="none" stroke="#D97A2B" stroke-width="2.4" stroke-dasharray="7 5" marker-end="url(#arrow-amber)"/>
+  <text x="1361" y="679" text-anchor="end" font-size="13.5" font-weight="600" fill="#8A551D">ack / 电量</text>
+
+  <!-- ============================================================ -->
+  <!-- B : Safety state machine                                     -->
+  <!-- ============================================================ -->
+  <rect x="1468" y="200" width="404" height="770" rx="26" fill="#112B41" stroke="#264B63" filter="url(#shadow)"/>
+  <circle cx="1868" cy="214" r="140" fill="#4FD8E5" opacity=".045"/>
+  <text x="1500" y="239" class="kicker" fill="#6DD8F2">B  /  SAFETY STATE MACHINE</text>
+  <text x="1500" y="278" font-size="30" font-weight="700" fill="#FFFFFF">安全状态机</text>
+  <text x="1500" y="304" font-size="16" fill="#B5D1E0">先许可、后运动；异常即闭锁（含 MANUAL 人工接管）</text>
+
+  <!-- state boxes -->
+  <rect x="1500" y="336" width="296" height="54" rx="13" fill="#173F57" stroke="#3D6C86" stroke-width="1.6"/>
+  <text x="1516" y="359" font-size="21" font-weight="700" fill="#FFFFFF">PREVIEW <tspan font-size="17">· 预览</tspan></text>
+  <text x="1516" y="380" font-size="14" fill="#B2CEDC">自检完成 · 等待选择操作者</text>
+
+  <rect x="1500" y="422" width="296" height="54" rx="13" fill="#10465B" stroke="#2BAFC1" stroke-width="1.6"/>
+  <text x="1516" y="445" font-size="21" font-weight="700" fill="#FFFFFF">TRACKING <tspan font-size="17">· 锁定跟踪</tspan></text>
+  <text x="1516" y="466" font-size="14" fill="#BDE3EA">选中操作者并连续稳定 1 s</text>
+
+  <rect x="1500" y="516" width="296" height="54" rx="13" fill="#0E5762" stroke="#2CC5CE" stroke-width="1.6"/>
+  <text x="1516" y="539" font-size="21" font-weight="700" fill="#FFFFFF">READY <tspan font-size="17">· 已启用</tspan></text>
+  <text x="1516" y="560" font-size="14" fill="#C3E8EA">中性保持 0.5 s + 显式 enable</text>
+
+  <rect x="1500" y="610" width="296" height="54" rx="13" fill="#0D6874" stroke="#45DBD7" stroke-width="1.8"/>
+  <text x="1516" y="633" font-size="21" font-weight="700" fill="#FFFFFF">MOVING <tspan font-size="17">· 运动中</tspan></text>
+  <text x="1516" y="654" font-size="14" fill="#D2F2EE">同一手势 ≥3 帧 · 持续 0.4 s</text>
+
+  <rect x="1500" y="716" width="296" height="70" rx="14" fill="#4C1F2C" stroke="#E65A6E" stroke-width="1.8"/>
+  <text x="1516" y="743" font-size="21" font-weight="700" fill="#FFE4E8">STOPPED <tspan font-size="17">· 停止锁定</tspan></text>
+  <text x="1516" y="766" font-size="14" fill="#FFBEC6">闭锁态：必须人工复位后才能恢复</text>
+
+  <!-- downward transitions -->
+  <line x1="1648" y1="390" x2="1648" y2="419" stroke="#8DDCE4" stroke-width="2.4" marker-end="url(#arrow-cyan)"/>
+  <text x="1660" y="412" font-size="13.5" fill="#9DC7D8">选中 · 1 s 锁定</text>
+
+  <line x1="1648" y1="476" x2="1648" y2="513" stroke="#8DDCE4" stroke-width="2.4" marker-end="url(#arrow-cyan)"/>
+  <text x="1660" y="501" font-size="13.5" fill="#9DC7D8">中性 0.5 s + enable</text>
+
+  <line x1="1648" y1="570" x2="1648" y2="607" stroke="#8DDCE4" stroke-width="2.4" marker-end="url(#arrow-cyan)"/>
+  <text x="1660" y="595" font-size="13.5" fill="#9DC7D8">同手势 · 3 帧 / 0.4 s</text>
+
+  <line x1="1648" y1="664" x2="1648" y2="713" stroke="#F37A8B" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+  <text x="1660" y="688" font-size="13.5" fill="#FFABB5">超时 / 显式停 / 失焦 / 断链</text>
+
+  <!-- gesture-changed return path -->
+  <path d="M1796 646 H1819 Q1842 646 1842 623 V461 Q1842 439 1821 439 H1803" fill="none" stroke="#6ED8E4" stroke-width="2.3" stroke-dasharray="6 5" marker-end="url(#arrow-cyan)"/>
+  <text x="1858" y="551" text-anchor="middle" font-size="13" fill="#8CCBD8" transform="rotate(-90 1858 551)">松手 / 换手势</text>
+
+  <!-- reset path -->
+  <path d="M1500 751 H1481 V367 H1498" fill="none" stroke="#6EE7B7" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+  <text x="1471" y="560" text-anchor="middle" font-size="13" fill="#7CD8B2" transform="rotate(-90 1471 560)">reset + healthy</text>
+
+  <!-- invariants -->
+  <line x1="1500" y1="806" x2="1842" y2="806" stroke="#2B4F66"/>
+  <text x="1500" y="832" class="en" font-size="13.5" font-weight="600" letter-spacing="1.7" fill="#72D8EA">SAFETY INVARIANTS</text>
+  <text x="1500" y="858" font-size="15" fill="#D3E7F0">① 无显式授权，不产生运动命令</text>
+  <text x="1500" y="882" font-size="15" fill="#D3E7F0">② 新鲜度 / 心跳 / 链路任一失效 → 停</text>
+  <text x="1500" y="906" font-size="15" fill="#D3E7F0">③ STOPPED 后，只能“人工复位 + 健康”→ PREVIEW</text>
+  <text x="1500" y="936" font-size="13" fill="#7F9FB7">虚线回边：松手 / 换手势 → TRACKING</text>
+  <text x="1500" y="955" font-size="13" fill="#7F9FB7">绿色回边：重新满足健康快照后 → PREVIEW</text>
+
+  <!-- ============================================================ -->
+  <!-- C : feedback, boundaries, assurance                         -->
+  <!-- ============================================================ -->
+  <rect x="48" y="992" width="1824" height="280" rx="26" fill="#FCFEFF" stroke="#CFDFE8" filter="url(#shadow)"/>
+  <text x="84" y="1029" class="kicker" fill="#1686BB">C  /  FEEDBACK · BOUNDARY · ASSURANCE</text>
+  <text x="84" y="1065" font-size="30" font-weight="700" fill="#102B43">反馈、边界与验证</text>
+  <text x="380" y="1063" font-size="18" fill="#597186">系统工程不止主路径：接口契约、可观测反馈与验证证据同等重要。</text>
+
+  <!-- cards -->
+  <rect x="84" y="1082" width="420" height="166" rx="18" fill="#EFF8FD" stroke="#C5E1EE"/>
+  <text x="104" y="1118" class="en" font-size="17" font-weight="700" letter-spacing=".8" fill="#1686BB">01 / INTERFACES · 接口边界</text>
+  <line x1="104" y1="1131" x2="484" y2="1131" stroke="#CAE2EF"/>
+  <text x="104" y="1160" font-size="16.5" fill="#264E66"><tspan font-weight="700">通信介质</tspan>　2.4 GHz MotionPaw-Link</text>
+  <text x="104" y="1186" font-size="16.5" fill="#264E66"><tspan font-weight="700">视觉端点</tspan>　OpenMV · 192.168.137.99:8081</text>
+  <text x="104" y="1212" font-size="16.5" fill="#264E66"><tspan font-weight="700">运动端点</tspan>　WAVEGO · 192.168.137.202:80</text>
+  <text x="104" y="1236" font-size="13.5" fill="#6A889A">边界外：操作者、端侧设备；边界内：MotionPaw 控制进程</text>
+
+  <rect x="528" y="1082" width="420" height="166" rx="18" fill="#EFF9F7" stroke="#BFE3DB"/>
+  <text x="548" y="1118" class="en" font-size="17" font-weight="700" letter-spacing=".8" fill="#0E8C8A">02 / FEEDBACK · 反馈回路</text>
+  <line x1="548" y1="1131" x2="928" y2="1131" stroke="#C3E5DD"/>
+  <text x="548" y="1160" font-size="16.5" fill="#215C5A"><tspan font-weight="700">云台</tspan>　目标中心 → pan/tilt → OpenMV</text>
+  <text x="548" y="1186" font-size="16.5" fill="#215C5A"><tspan font-weight="700">界面</tspan>　状态 / 帧龄 / 应答 → 操作者 → 授权事件</text>
+  <text x="548" y="1212" font-size="16.5" fill="#215C5A"><tspan font-weight="700">日志</tspan>　输入 / 状态 / 命令 / 应答 → Journal → 回放</text>
+  <text x="548" y="1236" font-size="13.5" fill="#608B88">画面与心跳都带时间证据；过期证据不会被当成当前事实</text>
+
+  <rect x="972" y="1082" width="420" height="166" rx="18" fill="#FFF7EA" stroke="#ECD6B3"/>
+  <text x="992" y="1118" class="en" font-size="17" font-weight="700" letter-spacing=".8" fill="#B36A21">03 / DEGRADATION · 降级与约束</text>
+  <line x1="992" y1="1131" x2="1372" y2="1131" stroke="#EAD6B5"/>
+  <text x="992" y="1160" font-size="16.5" fill="#6F4A20"><tspan font-weight="700">停车</tspan>　急停、失焦、超时、断链 → 立即 STOP，并闭锁</text>
+  <text x="992" y="1186" font-size="16.5" fill="#6F4A20"><tspan font-weight="700">恢复</tspan>　复位 ≠ 继续运动：还需重新显式授权</text>
+  <text x="992" y="1212" font-size="16.5" fill="#6F4A20"><tspan font-weight="700">边界</tspan>　网络 ack 只证明接口应答，不证明物理动作</text>
+  <text x="992" y="1236" font-size="13.5" fill="#8E775A">保守偏置：宁可停住并要求人工确认，也不让控制回路猜测</text>
+
+  <rect x="1416" y="1082" width="420" height="166" rx="18" fill="#F0F5FB" stroke="#C9D8E9"/>
+  <text x="1436" y="1118" class="en" font-size="17" font-weight="700" letter-spacing=".8" fill="#315C8A">04 / EVIDENCE · 验证证据</text>
+  <line x1="1436" y1="1131" x2="1816" y2="1131" stroke="#CFDDEA"/>
+  <text x="1436" y="1160" font-size="16.5" fill="#2C4C6A"><tspan font-weight="700">自动化</tspan>　145 项测试覆盖状态机、链路与界面</text>
+  <text x="1436" y="1186" font-size="16.5" fill="#2C4C6A"><tspan font-weight="700">端到端</tspan>　OpenMV JPEG 帧 → MotionPaw 实时显示</text>
+  <text x="1436" y="1212" font-size="16.5" fill="#2C4C6A"><tspan font-weight="700">待实车</tspan>　架空四足运动、时延与掉线复测</text>
+  <text x="1436" y="1236" font-size="13.5" fill="#6A829A">验证状态：代码路径有测试证据；物理世界仍需独立确认</text>
+
+  <!-- footer -->
+  <line x1="48" y1="1287" x2="1872" y2="1287" stroke="#C8D8E1"/>
+  <text x="50" y="1308" class="en" font-size="14" font-weight="600" letter-spacing="1.4" fill="#6D8799">MOTIONPAW  /  SYSTEM ENGINEERING VIEW  /  01</text>
+  <text x="1872" y="1308" text-anchor="end" font-size="14" fill="#6D8799">范围：本地手势控制原型　·　依据：README、config.toml、supervisor / runtime / link 实现与验证报告　·　2026.12.22</text>
+</svg>

@@ -23,14 +23,17 @@ class Clock:
 
 
 class Simulation:
-    def __init__(self, cfg=None):
+    def __init__(self, cfg=None, *, arm_gestures=True):
         self.cfg = cfg or settings()
         self.log = []
         self.clock = Clock()
         self.alive = True
         self.dog = VirtualDog(self.emit, self.cfg["control"]["motion_ms"])
         self.link = SimLink(self.dog, self.emit)
-        self.pc = Supervisor(self.cfg, self.link, self.emit)
+        # The deterministic simulator keeps the legacy arm-gesture state
+        # machine available for safety coverage. The desktop runtime passes
+        # the user's arm_gestures switch explicitly.
+        self.pc = Supervisor(self.cfg, self.link, self.emit, arm_gestures=arm_gestures)
 
     def emit(self, event, **data):
         pc = getattr(self, "pc", None)

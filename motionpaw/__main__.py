@@ -11,7 +11,16 @@ def main(argv=None):
     parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--camera", type=int)
     parser.add_argument("--openmv", metavar="PORT", help="OpenMV USB VCP port, for example COM7")
-    parser.add_argument("--robot", metavar="ENDPOINT", help="WAVEGO endpoint, http:192.168.4.1 or serial:COM20")
+    parser.add_argument(
+        "--openmv-wifi",
+        metavar="HOST[:PORT]",
+        help="OpenMV Wi-Fi TCP endpoint, for example 192.168.4.5:8081",
+    )
+    parser.add_argument(
+        "--robot",
+        metavar="ENDPOINT",
+        help="WAVEGO endpoint: auto (laptop hotspot STA), http:HOST or serial:COM20",
+    )
     parser.add_argument("--input")
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--config", default=ROOT / "config.toml")
@@ -19,12 +28,25 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.mode in ("bench", "live"):
         parser.error("M1: BENCH and LIVE disabled. No hardware connections available.")
-    if args.desktop or args.camera is not None or args.openmv is not None or args.robot:
+    if (
+        args.desktop
+        or args.camera is not None
+        or args.openmv is not None
+        or args.openmv_wifi is not None
+        or args.robot
+    ):
         if (
             args.fault
-            or sum(x is not None for x in (args.camera, args.openmv)) > 1
-            or (args.camera is not None and args.input)
-            or (args.openmv is not None and args.input)
+            or sum(
+                x is not None for x in (args.camera, args.openmv, args.openmv_wifi)
+            ) > 1
+            or (
+                any(
+                    x is not None
+                    for x in (args.camera, args.openmv, args.openmv_wifi)
+                )
+                and args.input
+            )
             or (args.mode == "replay" and not args.input)
         ):
             parser.error("choose desktop simulation, a local video or a camera")
@@ -35,11 +57,24 @@ def main(argv=None):
             source = (
                 args.camera if args.camera is not None else
                 f"openmv:{args.openmv}" if args.openmv is not None else
+                f"openmv:tcp:{args.openmv_wifi}" if args.openmv_wifi is not None else
                 (args.input or "sim")
             )
             if source == "studio":
                 source = STUDIO
-            return launch(settings(args.config), args.out, source, args.robot)
+            robot_endpoint = args.robot
+            if robot_endpoint == "auto":
+                from .robot import discover_wavego
+
+                found = discover_wavego()
+                if not found:
+                    parser.error(
+                        "WAVEGO not found on the MotionPaw hotspot. Keep it powered, "
+                        "join the laptop hotspot, or pass --robot http:HOST."
+                    )
+                robot_endpoint = "http:" + found
+                print(f"WAVEGO discovered at {robot_endpoint}", flush=True)
+            return launch(settings(args.config), args.out, source, robot_endpoint)
         except (ImportError, OSError, ValueError, KeyError) as exc:
             parser.error(f"Check setup.cmd and config.toml: {exc}")
     if (args.mode == "replay") != bool(args.input) or (args.input and args.fault):

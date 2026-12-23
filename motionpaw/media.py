@@ -81,12 +81,20 @@ class Landmarker:
 
 def open_source(source):
     if isinstance(source, str) and source.startswith("openmv:"):
+        target = source.partition(":")[2].strip()
+        if not target:
+            raise ValueError(
+                "请指定 OpenMV USB 串口（例如 openmv:COM7）"
+                "或 Wi-Fi 地址（例如 openmv:tcp:192.168.4.5:8081）"
+            )
+        if target.startswith("tcp:"):
+            from .openmv import OpenMVNetworkCapture, tcp_endpoint
+
+            host, port = tcp_endpoint(target[4:])
+            return OpenMVNetworkCapture(host, port)
         from .openmv import OpenMVCapture
 
-        port = source.partition(":")[2].strip()
-        if not port:
-            raise ValueError("请指定 OpenMV USB 串口，例如 openmv:COM7")
-        return OpenMVCapture(port)
+        return OpenMVCapture(target)
     if type(source) is int:
         cap = cv2.VideoCapture(source)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
@@ -122,7 +130,7 @@ def frame_data(image, people, seq, request, received, stream=1, epoch=0):
 
 
 def directions(pose):
-    if not pose or pose.error:
+    if not pose or pose.error or not pose.frame.people:
         return []
     arrows = []
     pts = pose.frame.people[0]

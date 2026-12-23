@@ -5,7 +5,9 @@ def frame(t, label="NEUTRAL", stream=1, dx=0, dy=0):
     points = []
     for side, sign, x in [("LEFT", 1, 190), ("RIGHT", -1, 130)]:
         elbow, wrist = (x, 125), (x, 160)
-        if label in ("FORWARD", side):
+        if label == "BACKWARD":
+            elbow, wrist = ((x, 75), (x, 60)) if side == "LEFT" else ((x, 125), (x, 160))
+        elif label in ("FORWARD", side):
             elbow, wrist = (x + 30 * sign, 95), (x + 60 * sign, 95)
         elif label == "STOP":
             elbow, wrist = (x, 75), (x, 60)

@@ -2,6 +2,7 @@
 
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
 from .hands import CHAINS, NAMES
 from .media import STUDIO, directions
 from .runtime import Desktop
+from .supervisor import RECOVERABLE_STOPS
 
 COLORS = ("#54ccff", "#ff9fc8")
 TEXT = {
@@ -35,6 +37,7 @@ TEXT = {
     "FORWARD": "双臂平举",
     "LEFT": "左臂平举",
     "RIGHT": "右臂平举",
+    "BACKWARD": "后退",
     "STOP": "双腕举起",
     "INVALID": "无有效姿态",
     "UNKNOWN": "姿态过渡",
@@ -51,13 +54,24 @@ ACTION = {
     "FORWARD": "前进",
     "LEFT": "左动作",
     "RIGHT": "右动作",
+    "BACKWARD": "后退",
     "": "—",
+}
+HAND_TEXT = {
+    "FORWARD": "1 指 · 前进",
+    "LEFT": "2 指 · 左转",
+    "RIGHT": "3 指 · 右转",
+    "BACKWARD": "4 指 · 后退",
+    "HOLD": "零速保持",
+    "STOP": "停止",
 }
 WHY = {
     "self_check": "自检完成",
     "locked": "锁定成功",
     "enabled": "人工启用",
     "held": "手势确认",
+    "hand_immediate": "手势启动",
+    "hand_action_changed": "手势切换",
     "gesture_changed": "手势变化",
     "source_timeout": "画面超时",
     "gesture_stop": "双腕举起",
@@ -70,6 +84,7 @@ WHY = {
     "reconnect": "切换来源",
     "motion_limit": "短动结束",
     "ready_timeout": "待命超时",
+    "source_recovered": "画面恢复",
     "camera_disconnect": "视频中断",
     "keypoints": "关键点不完整",
     "target_lost": "未找到人",
@@ -81,6 +96,7 @@ WHY = {
     "ui_timeout": "界面超时",
     "stale": "源帧过期",
     "invalid_ack": "应答无效",
+    "hand_not_stable": "请保持 1 到 4 根手指稳定入镜",
 }
 
 STYLE = """
@@ -160,9 +176,19 @@ class Viewer(QWidget):
         p.fillRect(self.rect(), QColor("#102633"))
         s = self.info
         pose = s.get("pose")
+        preview_only = bool(s.get("preview_only") and s.get("display"))
         self.box = None
         self.track_boxes = []
-        if pose is None:
+        if preview_only:
+            shown = s["display"]
+            pose = None
+            f = SimpleNamespace(
+                width=shown["width"],
+                height=shown["height"],
+                seq=shown["seq"],
+                people=[],
+            )
+        elif pose is None:
             p.setPen(QColor("white"))
             p.drawText(
                 self.rect(),
@@ -170,7 +196,8 @@ class Viewer(QWidget):
                 "正在载入本地模型…" if not s.get("error") else "等待视频源",
             )
             return
-        f = pose.frame
+        else:
+            f = pose.frame
         w, h = f.width, f.height
         r = min(self.width() / w, self.height() / h)
         ox, oy = (self.width() - w * r) / 2, (self.height() - h * r) / 2
@@ -185,7 +212,23 @@ class Viewer(QWidget):
         if s["image"] is not None:
             im = s["image"]
             p.drawImage(QPointF(0, 0), QImage(im.data, w, h, im.strides[0], QImage.Format_BGR888))
-        else:
+        if preview_only:
+            # A late frame may be shown as evidence that video is arriving,
+            # but no gesture boxes, tracking anchor or command state are drawn
+            # from an older pose frame.
+            p.resetTransform()
+            p.setClipping(False)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#de102733"))
+            p.drawRoundedRect(QRectF(12, 12, 225, 29), 6, 6)
+            p.setPen(QColor("#ffe09b"))
+            p.drawText(
+                QRectF(12, 12, 225, 29),
+                Qt.AlignCenter,
+                f"{w} × {h}    /    #{f.seq}    ·    仅预览",
+            )
+            return
+        elif f.people:
             for i in range(0, w, 20):
                 line((i, 0), (i, h), "#1b3947", 1)
             for i in range(0, h, 20):
@@ -209,7 +252,7 @@ class Viewer(QWidget):
                 p.setPen(QPen(QColor("#10323b"), 1.6 / r))
                 p.setBrush(QColor("#ffffff" if v >= 0.65 else "#ed765b"))
                 p.drawEllipse(QPointF(a, b), 5 / r, 5 / r)
-        if pose.center and not pose.error:
+        if pose.center and not pose.error and f.people:
             cx, cy = pose.center
             half = pose.span * 0.88
             rect = QRectF(cx - half, cy - half * 1.15, 2 * half, 2.6 * half)
@@ -351,10 +394,14 @@ class RobotPreview(QWidget):
 class Window(QMainWindow):
     def __init__(self, config, out, source="sim", robot_endpoint=None):
         super().__init__()
-        self.setWindowTitle("Motion Paw   ·   手部与人体识别")
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        self.cfg = config["control"]
+        self.hand_only = bool(self.cfg.get("hand_only", True)) and source != "sim"
+        self.arm_gestures = bool(self.cfg.get("arm_gestures", True))
+        self.setWindowTitle("Motion Paw   ·   手势即时控制" if self.hand_only else "Motion Paw   ·   手部与人体识别")
         area = self.screen().availableGeometry()
         self.resize(min(1440, area.width() - 30), min(900, area.height() - 48))
-        self.cfg = config["control"]
+        network = config.get("network", {})
         self.robot_endpoint = robot_endpoint
         self.source = source
         root = QWidget()
@@ -368,7 +415,10 @@ class Window(QMainWindow):
         brand = QVBoxLayout()
         brand.setSpacing(2)
         brand.addWidget(label("Motion Paw", "logo"))
-        brand.addWidget(label("手势指挥台 · 本地视觉与云台控制", "muted"))
+        brand.addWidget(label(
+            "手势指挥台 · 手部识别即时控制" if self.hand_only else "手势指挥台 · 本地视觉与云台控制",
+            "muted",
+        ))
         head.addLayout(brand)
         head.addSpacing(14)
 
@@ -421,12 +471,27 @@ class Window(QMainWindow):
         openmv_row.addWidget(self.openmv, 1)
         openmv_row.addWidget(self.openmv_port)
         a.addLayout(openmv_row)
-        for b in [self.sim, self.video, self.file, self.camera, self.openmv]:
+        self.openmv_wifi_host = QLineEdit(str(network.get("openmv_host", "")))
+        self.openmv_wifi_host.setPlaceholderText("OpenMV IP，例 192.168.4.5")
+        self.openmv_wifi_port = QSpinBox()
+        self.openmv_wifi_port.setRange(1, 65535)
+        self.openmv_wifi_port.setValue(int(network.get("openmv_port", 8081) or 8081))
+        self.openmv_wifi_port.setMaximumWidth(78)
+        self.openmv_wifi = button("OpenMV Wi-Fi 取流", self.open_wifi_from_fields)
+        wifi_row = QHBoxLayout()
+        wifi_row.addWidget(self.openmv_wifi_host, 1)
+        wifi_row.addWidget(self.openmv_wifi_port)
+        a.addLayout(wifi_row)
+        a.addWidget(self.openmv_wifi)
+        tip = label("电脑和 OpenMV 都连 WAVEGO 热点；IP 见 OpenMV IDE 输出。", "muted")
+        tip.setWordWrap(True)
+        a.addWidget(tip)
+        for b in [self.sim, self.video, self.file, self.camera, self.openmv, self.openmv_wifi]:
             b.setCheckable(True)
         for b in [self.sim, self.video, self.file]:
             a.addWidget(b)
         a.addWidget(button("重新接入 / 从头播放", lambda: self.change(self.source)))
-        a = panel(rail, "手部识别  ·  食指向上前进")
+        a = panel(rail, "手部识别  ·  手指数控制")
         self.hand_panel = a.parentWidget()
         self.hand_panel.setVisible(source != "sim")
         self.hand_rows = []
@@ -437,12 +502,15 @@ class Window(QMainWindow):
             progress = QProgressBar()
             progress.setTextVisible(False)
             progress.setMaximum(self.cfg["confirm_ms"])
+            progress.setVisible(not self.hand_only and self.arm_gestures)
             progress.setStyleSheet(f"QProgressBar::chunk {{ background:{COLORS[i]} }}")
             for part in (title, subtitle, progress):
                 a.addWidget(part)
             self.hand_rows.append((title, subtitle, progress))
         note = label(
-            "每只手 21 点，按画面从左到右编号。试试张掌、握拳、食指上指、V 字或竖拇指。手势只供观察，不触发控制或急停。",
+            "实时识别单手 1–4 指后立即执行：1 指前进，2 指左转，3 指右转，4 指后退。画面超时、失焦或停止后需要复位。"
+            if self.hand_only or not self.arm_gestures
+            else "单手连续保持约 0.4 秒后生效。1 指前进，2 指左转，3 指右转，4 指后退。双腕举起仍为停止。",
             "muted",
         )
         note.setWordWrap(True)
@@ -511,6 +579,7 @@ class Window(QMainWindow):
         toolbar.addWidget(self.follow_button, 1)
         toolbar.addWidget(button("切换视频源", self.show_sources))
         center.addLayout(toolbar)
+        self.follow_button.setVisible(not self.hand_only)
         recovery = QHBoxLayout()
         self.gimbal_buttons = [
             button("云台回中", lambda: self.engine.send("gimbal_center")),
@@ -535,6 +604,8 @@ class Window(QMainWindow):
         for b in [self.select, self.enable, self.reset, self.manual]:
             b.setEnabled(False)  # Wait for the first authoritative snapshot.
             actions.addWidget(b)
+        self.select.setVisible(not self.hand_only)
+        self.enable.setVisible(not self.hand_only)
         center.addLayout(actions)
         jog = QHBoxLayout()
         self.jogs = []
@@ -558,7 +629,8 @@ class Window(QMainWindow):
         body.addWidget(side_scroll)
         rail = QVBoxLayout(right)
         rail.setContentsMargins(0, 0, 0, 0)
-        a = panel(rail, "手势识别 · 手臂模拟控制")
+        a = panel(rail, "手势识别 · 手指数控制" if self.hand_only else "手势识别 · 手指即时控制" if not self.arm_gestures else "手势识别 · 手臂模拟控制")
+        self.gesture_panel_title = a.itemAt(0).widget()
         self.gesture = label("—", "value")
         a.addWidget(self.gesture)
         self.progress = QProgressBar()
@@ -644,6 +716,22 @@ class Window(QMainWindow):
         self.source = source
         self.engine.send("source", source)
 
+    def open_wifi_from_fields(self):
+        from .openmv import tcp_endpoint
+
+        host = self.openmv_wifi_host.text().strip()
+        for prefix in ("openmv:", "tcp:"):
+            if host.startswith(prefix):
+                host = host[len(prefix):].strip()
+        if host and ":" not in host:
+            host = f"{host}:{self.openmv_wifi_port.value()}"
+        try:
+            address, port = tcp_endpoint(host)
+        except ValueError as exc:
+            self.hint.setText(str(exc))
+            return
+        self.change(f"openmv:tcp:{address}:{port}")
+
     def browse(self):
         self.engine.send("stop")
         path, _ = QFileDialog.getOpenFileName(
@@ -663,15 +751,15 @@ class Window(QMainWindow):
         if event.type() == QEvent.KeyPress and event.key() == Qt.Key_Space:
             self.engine.send("stop")
             return True
+        # Keep window activation tracking in the application event filter.
+        # Overriding QMainWindow.event() and calling super().event() crashes
+        # inside shiboken6 on PySide6 6.12 when Windows activates/deactivates
+        # the window, taking the whole desktop process down with it.
+        if obj is self and event.type() == QEvent.WindowDeactivate:
+            self.engine.send("blur")
+        elif obj is self and event.type() == QEvent.WindowActivate:
+            self.engine.send("focus")
         return False
-
-    def event(self, e):
-        if hasattr(self, "engine"):
-            if e.type() == QEvent.WindowDeactivate:
-                self.engine.send("blur")
-            if e.type() == QEvent.WindowActivate:
-                self.engine.send("focus")
-        return super().event(e)
 
     def closeEvent(self, e):
         self.timer.stop()
@@ -698,13 +786,29 @@ class Window(QMainWindow):
                 if hand["issue"] == "未确定手势"
                 else hand["issue"] or NAMES[hand["gesture"]]
             )
+            if hand.get("finger_count") in (1, 2, 3, 4):
+                name += f" · {hand['finger_count']}指"
             if hand["direction"]:
                 name += " · " + hand["direction"]
             title.setText(f"{i + 1}   {name}")
-            held = min(progress.maximum(), s["source_ms"] - hand["since"])
-            status = "已稳定" if hand["stable"] else f"候选 {held} ms"
+            if self.hand_only:
+                if hand.get("finger_ready"):
+                    subtitle.setText(f"已识别 {hand['finger_count']} 指，立即执行")
+                elif hand["issue"] == "短时光流跟踪":
+                    subtitle.setText("短时补偿，动作停用")
+                elif hand["issue"]:
+                    subtitle.setText(hand["issue"] + " · 请伸出 1–4 指")
+                else:
+                    subtitle.setText("已检测到手，请伸出 1–4 指")
+                continue
+            finger_held = s["source_ms"] - hand.get("finger_since", hand["since"])
+            held = min(progress.maximum(), finger_held if hand.get("finger_ready") else s["source_ms"] - hand["since"])
+            stable = hand.get("finger_stable", False) if hand.get("finger_ready") else hand["stable"]
+            status = "已稳定" if stable else f"候选 {held} ms"
             subtitle.setText(
-                "21 点已检出，未确定手势仍可跟随"
+                f"21 点已检出，{hand['finger_count']} 指控制候选 · {status}"
+                if hand.get("finger_ready")
+                else "21 点已检出，未确定手势仍可跟随"
                 if hand["issue"] == "未确定手势"
                 else "短时补偿，手势动作停用"
                 if hand["issue"] == "短时光流跟踪"
@@ -728,6 +832,17 @@ class Window(QMainWindow):
         s = engine.output
         if not s:
             return
+        self.hand_only = engine.hand_only
+        immediate_hand = self.hand_only or not self.arm_gestures
+        self.follow_button.setVisible(not self.hand_only)
+        self.select.setVisible(not self.hand_only)
+        self.enable.setVisible(not self.hand_only)
+        self.progress.setVisible(not immediate_hand)
+        for _, _, bar in self.hand_rows:
+            bar.setVisible(not immediate_hand)
+        self.gesture_panel_title.setText(
+            "手势识别 · 手指数控制" if self.hand_only else "手势识别 · 手指即时控制" if not self.arm_gestures else "手势识别 · 手臂模拟控制"
+        )
         state = s["state"]
         pose = s["pose"]
         self.show_hands(s)
@@ -736,10 +851,18 @@ class Window(QMainWindow):
         sim = s["source"] == "sim"
         camera = type(s["source"]) is int
         openmv = isinstance(s["source"], str) and s["source"].startswith("openmv:")
+        wifi = isinstance(s["source"], str) and s["source"].startswith("openmv:tcp:")
         demo = s["source"] == STUDIO
         for b, active in zip(
-            (self.sim, self.video, self.file, self.camera, self.openmv),
-            (sim, demo, not (sim or camera or demo or openmv), camera, openmv),
+            (self.sim, self.video, self.file, self.camera, self.openmv, self.openmv_wifi),
+            (
+                sim,
+                demo,
+                not (sim or camera or demo or openmv),
+                camera,
+                openmv and not wifi,
+                wifi,
+            ),
         ):
             b.setChecked(active)
         for key, b in self.buttons.items():
@@ -752,6 +875,8 @@ class Window(QMainWindow):
             if sim
             else "摄像头 " + str(s["source"])
             if camera
+            else "OpenMV Wi-Fi " + s["source"].partition("openmv:tcp:")[2]
+            if wifi
             else "OpenMV USB " + s["source"].partition(":")[2]
             if openmv
             else "示例录像"
@@ -761,6 +886,10 @@ class Window(QMainWindow):
         self.mode.setText(
             "离线模拟"
             if sim
+            else f"Hands only    {s['position']} / {s['total']}"
+            if self.hand_only and s["total"]
+            else "Hands only"
+            if self.hand_only
             else f"Pose + Hands    {s['position']} / {s['total']}"
             if s["total"]
             else "Pose + Hands"
@@ -778,13 +907,17 @@ class Window(QMainWindow):
         self.robot_preview.action = s["action"]
         self.robot_preview.update()
         self.latency_value.setText(f"{s['age']} ms" if s["age"] >= 0 else "— ms")
+        if s.get("preview_only"):
+            self.latency_value.setText(
+                f"{s['age']} ms · 延后" if s["age"] >= 0 else "画面延后"
+            )
         if self.openmv_live:
             self.hardware_badge.setText(
                 "OpenMV 相机实时   ·   云台范围 30°–150°"
                 if s["gimbal_supported"]
                 else "OpenMV 相机实时   ·   云台固件待确认"
             )
-        self.follow_button.setEnabled(not sim and not s["error"])
+        self.follow_button.setEnabled(not sim and not s["error"] and not self.hand_only)
         physical = isinstance(s["source"], str) and s["source"].startswith("openmv:")
         self.gimbal_controls.setVisible(physical)
         self.gimbal_readout.setVisible(physical)
@@ -804,9 +937,16 @@ class Window(QMainWindow):
             if self.openmv_live
             else ("关闭相机跟随（模拟）" if s["track_enabled"] else "启用相机跟随（模拟）")
         )
-        self.gesture.setText(TEXT.get(pose.gesture, "—") if pose else "—")
-        self.duration.setText(f"候选保持   {s['held']} / {self.cfg['confirm_ms']} ms")
-        self.progress.setValue(min(s["held"], self.cfg["confirm_ms"]))
+        self.gesture.setText(
+            (HAND_TEXT if immediate_hand else TEXT).get(pose.gesture, "—") if pose else "—"
+        )
+        self.duration.setText(
+            "识别到 1–4 指手势后立即执行"
+            if immediate_hand
+            else f"候选保持   {s['held']} / {self.cfg['confirm_ms']} ms"
+        )
+        if not immediate_hand:
+            self.progress.setValue(min(s["held"], self.cfg["confirm_ms"]))
         for key, value in zip(
             self.fields,
             [
@@ -827,19 +967,33 @@ class Window(QMainWindow):
             pose
             and not pose.error
             and pose.gesture != "STOP"
-            and s["age"] < self.cfg["fresh_ms"]
+            and 0 <= s["control_age_ms"] < self.cfg["fresh_ms"]
             and not s["error"]
         )
-        self.select.setEnabled(bool(ok and state == "PREVIEW" and s["selected"] is None))
+        hand_ok = any(
+            h.get("finger_stable") and h.get("finger_count") in (1, 2, 3, 4)
+            for h in s["hands"]
+        )
+        self.select.setEnabled(
+            bool(ok and not self.hand_only and state == "PREVIEW" and s["selected"] is None)
+        )
         self.enable.setEnabled(
             bool(
                 ok
+                and not self.hand_only
                 and state == "TRACKING"
                 and s["neutral"] is not None
                 and s["source_ms"] - s["neutral"] >= self.cfg["neutral_ms"]
             )
         )
-        self.reset.setEnabled(bool(ok and s["can_reset"] and state == "STOPPED"))
+        # A live source normally delivers at ~5 FPS, so request-to-display age
+        # crosses the 300 ms motion freshness limit between frames.  Using that
+        # instantaneous age for button styling made the primary button flash
+        # disabled and swallowed clicks.  Keep the control visible/clickable
+        # while the session has a live camera; Supervisor evaluates the queued
+        # click only against a fresh observation and still enforces every stop.
+        camera_contact = bool(s["ready"] and s["age"] >= 0 and not s["error"])
+        self.reset.setEnabled(bool(camera_contact and s["can_reset"] and state == "STOPPED"))
         self.manual.setText(
             "授权点动" if state == "STOPPED" else "退出点动" if state == "MANUAL" else "人工接管"
         )
@@ -847,18 +1001,26 @@ class Window(QMainWindow):
         for b in self.jogs:
             b.setEnabled(state == "MANUAL")
         hint = {
-            "PREVIEW": "点击画面中的人或选择操作者，保持单人入镜 1 秒。"
+            "PREVIEW": "保持单手 1–4 指稳定会自动启动手部控制；也可以选择操作者后启用完整姿态控制。"
+            if hand_ok
+            else "点击画面中的人或选择操作者，保持单人入镜 1 秒。"
             if s["selected"] is None
             else "正在锁定，请保持姿态稳定…",
             "TRACKING": "双臂自然下垂 0.5 秒，再启用手势。"
             if not self.enable.isEnabled()
             else "已准备好，点击“启用手势”。",
-            "READY": "食指向上可前进，双臂平举也可前进。双腕举起停止。",
+            "READY": "1 指前进，2 指左转，3 指右转，4 指后退。双腕举起停止。",
             "MOVING": "正在模拟运动，放下手臂可停车。",
             "MANUAL": "按住点动，松开立即停车。",
-            "STOPPED": WHY.get(s["reason"], s["reason"]) + "  ·  双臂下垂后人工复位，再重新选择。",
+            "STOPPED": (
+                "已立即停车；画面与网络恢复后会自动回到预览。"
+                if s["reason"] in RECOVERABLE_STOPS
+                else WHY.get(s["reason"], s["reason"]) + "  ·  点击人工复位，再伸出手势。"
+            ),
         }[state]
-        if pose and pose.error:
+        if s.get("focused", True) is False and state == "PREVIEW":
+            hint = "窗口未聚焦。点击此窗口后，单手 1–4 指保持稳定会自动开始手部控制。"
+        elif pose and pose.error and state != "STOPPED":
             hint = WHY.get(pose.error, pose.error) + "，请让肩、肘和手腕完整入镜。"
         if s["track_enabled"]:
             hint = s["track_status"] + "。点击候选框可选定目标。"
@@ -870,18 +1032,57 @@ class Window(QMainWindow):
                 hint += "头脸优先，其次手部、身体。舵机范围 30°–150°。"
         if s["hands"] and pose and pose.error and not s["track_enabled"]:
             hint = "手部预览可用。若要启用手臂控制，请让一人的肩、肘和手腕完整入镜。"
+        if immediate_hand:
+            ready_now = next(
+                (
+                    h
+                    for h in s["hands"]
+                    if h.get("finger_ready") and h.get("finger_count") in (1, 2, 3, 4)
+                ),
+                None,
+            )
+            if state == "STOPPED":
+                hint = (
+                    "已立即停车；画面与网络恢复后会自动回到预览，再次举手势即可。"
+                    if s["reason"] in RECOVERABLE_STOPS
+                    else WHY.get(s["reason"], s["reason"]) + "  ·  点击人工复位，再伸出手势。"
+                )
+            elif state == "MOVING":
+                hint = "已识别手部手势，正在执行。保持单手 1–4 指；松开或停止手势会结束动作。"
+            elif state == "READY":
+                hint = "已识别手部手势，正在启动动作…"
+            elif state == "MANUAL":
+                hint = "按住点动，松开立即停车。"
+            elif not s.get("focused", True):
+                hint = "窗口未聚焦。点击此窗口后，举起单手 1–4 指即可开始手部控制。"
+            elif ready_now is not None:
+                hint = (
+                    f"已识别 {ready_now['finger_count']} 指 · "
+                    f"{ACTION.get({1: 'FORWARD', 2: 'LEFT', 3: 'RIGHT', 4: 'BACKWARD'}[ready_now['finger_count']], '—')}"
+                    "，立即执行。"
+                )
+            else:
+                hint = (
+                    "举起单手伸出 1–4 指：1 指前进，2 指左转，3 指右转，4 指后退。"
+                    "识别到即刻执行；画面或网络超时会立即停车，恢复后自动回到预览；失焦后需要人工复位。"
+                )
         if not s["ready"]:
             hint = "正在加载本地模型或打开视频源…"
         if s["error"]:
             hint = s["error"][:90] + "  ·  请重新接入。"
+        elif s.get("stream_notice") and s["ready"]:
+            hint = s["stream_notice"]
         self.hint.setText(hint)
         detail = (
-            f"有效帧率   {s['rate']} FPS       帧年龄   {s['age'] if s['age'] >= 0 else '—'} ms       "
-            f"覆盖帧   {s['drops']}       换源 / 重连   {s['stream'] - 1}       "
+            f"有效帧率   {s['rate']} FPS       画面龄   {s['age'] if s['age'] >= 0 else '—'} ms       "
+            f"控制龄   {s['control_age_ms'] if s['control_age_ms'] >= 0 else '—'} ms       "
+            f"覆盖帧   {s['drops']}       换源   {s['stream'] - 1}       链路重连   {s['reconnects']}       "
             f"虚拟往返   {'0 ms' if s['ack'] else '—'}       记录   {engine.journal.run_id[:8]}"
         )
         self.status.setText(
-            f"相机跟随  {s['track_status']}  ·  "
+            f"{s['log_error'] or detail}"
+            if self.hand_only
+            else f"相机跟随  {s['track_status']}  ·  "
             f"{('实物 30°–150°' if s['gimbal_supported'] else '舵机接口未就绪') if self.openmv_live else '仅模拟角度'}  |  {s['log_error'] or detail}"
         )
 
@@ -892,4 +1093,7 @@ def launch(config, out, source, robot_endpoint=None):
     app.setStyleSheet(STYLE)
     window = Window(config, out, source, robot_endpoint=robot_endpoint)
     window.show()
+    window.raise_()
+    window.activateWindow()
+    QTimer.singleShot(250, window.activateWindow)
     return app.exec()

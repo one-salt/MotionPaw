@@ -25,6 +25,27 @@ def hand(x=120, name="Pointing_Up", score=0.87):
     return hands.observation(points(x), name, score, 320, 240)
 
 
+def counted_points(count, x=120):
+    pts = [(x, 150, 0)] * 21
+    pts[0] = (x, 170, 0)
+    for offset, (mcp, pip, dip, tip) in enumerate(
+        ((5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20))
+    ):
+        if offset < count:
+            base = x + (offset - 1.5) * 18
+            pts[mcp] = (base, 145, 0)
+            pts[pip] = (base, 120, 0)
+            pts[dip] = (base, 95, 0)
+            pts[tip] = (base, 70, 0)
+        else:
+            base = x + (offset - 1.5) * 18
+            pts[mcp] = (base, 145, 0)
+            pts[pip] = (base, 150, 0)
+            pts[dip] = (base, 155, 0)
+            pts[tip] = (base, 160, 0)
+    return pts
+
+
 def sample(t):
     return Frame(**frame(t), epoch=0)
 
@@ -43,6 +64,13 @@ def test_offline_hand_model(monkeypatch, tmp_path):
 def test_supported_labels_and_threshold(name):
     assert hand(name=name)["gesture"] == name
     assert hand(name=name, score=0.64)["gesture"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4])
+def test_finger_count_ignores_classifier_label(count):
+    result = hands.observation(counted_points(count), "Unknown", 0.2, 320, 240)
+    assert result["finger_count"] == count
+    assert result["finger_ready"]
 
 
 def test_reject_invalid_and_uncertain_projections():
@@ -89,7 +117,7 @@ def test_hand_tracking_resets_and_matches_by_wrist():
 
 
 def test_hand_only_preview_journal_and_switch(monkeypatch, tmp_path):
-    class FakePose:
+    class FakeHands:
         def __enter__(self):
             return self
 
@@ -97,16 +125,18 @@ def test_hand_only_preview_journal_and_switch(monkeypatch, tmp_path):
             pass
 
         def infer(self, *args):
-            return []
-
-    class FakeHands(FakePose):
-        def infer(self, *args):
             return [hand(), hand(210, "Closed_Fist")]
 
-    monkeypatch.setattr(runtime, "Landmarker", FakePose)
+    def forbidden_pose(*args, **kwargs):
+        pytest.fail("hand-only live preview must never open the upper-body model")
+
+    cfg = settings()
+    cfg["control"]["hand_only"] = True  # Pure-hand mode remains available as an option.
+    cfg["control"]["hand_auto"] = False  # Keep this switch/journal test in preview.
+    monkeypatch.setattr(runtime, "Landmarker", forbidden_pose)
     monkeypatch.setattr(runtime, "HandModel", FakeHands)
     app = QApplication.instance() or QApplication([])
-    window = Window(settings(), tmp_path, media.STUDIO)
+    window = Window(cfg, tmp_path, media.STUDIO)
     assert not window.enable.isEnabled() and not window.select.isEnabled()
     window.setAttribute(Qt.WA_DontShowOnScreen)
     window.show()
@@ -121,9 +151,16 @@ def test_hand_only_preview_journal_and_switch(monkeypatch, tmp_path):
         pytest.fail(str(window.engine.error))
 
     try:
-        wait(lambda: "已稳定" in window.hand_rows[0][1].text())
+        wait(lambda: "已识别" in window.hand_rows[0][1].text())
+        assert "立即执行" in window.hand_rows[0][1].text()
         assert "握拳" in window.hand_rows[1][0].text()
+        wait(
+            lambda: len(window.engine.output["hands"]) == 2
+            and all(h.get("finger_stable") for h in window.engine.output["hands"])
+        )
         assert window.hand_panel.isVisible() and not window.select.isEnabled()
+        assert not window.select.isVisible() and not window.enable.isVisible()
+        assert not window.follow_button.isVisible()
         assert window.engine.output["action"] == "STOP"
         assert not window.viewer.grab().isNull()
         assert not window.sources_dialog.isVisible()

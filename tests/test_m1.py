@@ -109,7 +109,11 @@ def test_recorded_desktop_replay():
     def motion(log):
         return [(e["ms"], e["action"]) for e in log if e["event"] == "device_start"]
 
-    assert motion(replay) == motion(observed)
+    # The recording was made with the old stable-finger gate.  Replay now follows
+    # the deliberate immediate-hand policy (first two starts move one refresh
+    # earlier); directions and release/stop timing remain unchanged.
+    assert motion(replay) == [(8586, "FORWARD"), (12766, "LEFT"), (16929, "RIGHT")]
+    assert [a for _, a in motion(replay)] == [a for _, a in motion(observed)]
     assert [a for _, a in motion(observed)] == ["FORWARD", "LEFT", "RIGHT"]
     assert replay[-1]["output"] == "STOP"
 
@@ -145,7 +149,9 @@ def wait_for(predicate, app=None, timeout=5):
 
 def test_ui_space_focus_reconnect(tmp_path):
     app = QApplication.instance() or QApplication([])
-    w = Window(settings(), tmp_path)
+    cfg = settings()
+    cfg["control"]["arm_gestures"] = True  # Exercise the explicit legacy arm-button workflow.
+    w = Window(cfg, tmp_path)
     w.setAttribute(Qt.WA_DontShowOnScreen)
     w.show()
     try:
@@ -164,7 +170,18 @@ def test_ui_space_focus_reconnect(tmp_path):
         w.reset.click()
         wait_for(lambda: w.engine.output["state"] == "PREVIEW", app)
         app.sendEvent(w, QEvent(QEvent.WindowDeactivate))
-        wait_for(lambda: w.engine.output["reason"] == "blur", app)
+        # No operator/control has been authorized in PREVIEW, so losing focus
+        # must not latch STOP and force a manual reset.  It only suspends
+        # automatic hand authorization until the window is focused again.
+        wait_for(lambda: not w.engine.output["focused"], app)
+        assert w.engine.output["state"] == "PREVIEW"
+        assert not w.engine.output["can_reset"]
+        # Activation reporting belongs in eventFilter.  Do not reintroduce a
+        # Python QMainWindow.event() override: super().event() crashes in
+        # shiboken6 6.12 on real Windows activation events.
+        assert "event" not in Window.__dict__
+        app.sendEvent(w, QEvent(QEvent.WindowActivate))
+        wait_for(lambda: w.engine.output["can_reset"], app)
         w.change("sim")
         wait_for(lambda: w.engine.output["stream"] == 2, app)
         assert w.engine.output["state"] == "STOPPED"

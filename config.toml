@@ -10,7 +10,12 @@ confirm_ms = 400
 min_samples = 3
 max_gap_ms = 200
 fresh_ms = 300
-motion_ms = 800
+preview_fresh_ms = 1500
+motion_ms = 1000
+hand_hold_ms = 1000
+hand_auto = true
+arm_gestures = false
+hand_only = false
 ready_ms = 10000
 heartbeat_ms = 300
 
@@ -19,6 +24,7 @@ visibility = 0.65
 shoulder_ratio = 0.12
 jump_widths = 0.8
 scale_ratio = 1.5
+live_fps = 12
 
 [gimbal]
 pan_limit = 45.0

@@ -1,4 +1,4 @@
-"""Per-frame hand observations and preview timing. No motion command mapping."""
+"""Per-frame hand observations, finger counting and preview timing."""
 
 import math
 
@@ -42,10 +42,44 @@ def direction(points, scale):
     ]
 
 
+def _joint_angle(a, b, c):
+    """Return the angle ABC in degrees using only image-plane coordinates."""
+    bax, bay = a[0] - b[0], a[1] - b[1]
+    bcx, bcy = c[0] - b[0], c[1] - b[1]
+    left = math.hypot(bax, bay)
+    right = math.hypot(bcx, bcy)
+    if left < 1e-6 or right < 1e-6:
+        return 0.0
+    cosine = max(-1.0, min(1.0, (bax * bcx + bay * bcy) / (left * right)))
+    return math.degrees(math.acos(cosine))
+
+
+def finger_count(points, scale):
+    """Count the four long fingers extended from the palm.
+
+    The thumb is intentionally excluded. The control vocabulary uses one to
+    four raised fingers, which makes index, index+middle, index+middle+ring,
+    and an open four-finger hand easy to reproduce from either hand.
+    """
+    if scale < 14:
+        return None
+    wrist = points[0]
+    count = 0
+    for mcp, pip, dip, tip in ((5, 6, 7, 8), (9, 10, 11, 12),
+                               (13, 14, 15, 16), (17, 18, 19, 20)):
+        tip_distance = math.dist(points[tip][:2], wrist[:2])
+        pip_distance = math.dist(points[pip][:2], wrist[:2])
+        straight = _joint_angle(points[mcp], points[pip], points[tip]) >= 135
+        extended = tip_distance >= pip_distance * 1.08 and straight
+        count += int(extended)
+    return count
+
+
 def observation(points, label, score, width, height):
     if len(points) != 21 or not all(math.isfinite(x) for p in points for x in p):
         return None
     scale = max(math.dist(points[0][:2], points[9][:2]), math.dist(points[5][:2], points[17][:2]))
+    fingers = finger_count(points, scale)
     issue = ""
     if any(not (0 <= x < width and 0 <= y < height) for x, y, _ in points):
         issue = "手未完整入镜"
@@ -65,6 +99,9 @@ def observation(points, label, score, width, height):
         "score": score if math.isfinite(score) else 0,
         "issue": issue,
         "direction": bearing,
+        "finger_count": fingers,
+        "finger_ready": fingers in (1, 2, 3, 4)
+        and issue not in ("手未完整入镜", "请靠近镜头"),
     }
 
 
@@ -163,6 +200,29 @@ class HandPreview:
                 and t - since >= self.cfg["confirm_ms"]
                 and count >= self.cfg["min_samples"]
             )
-            updated.append(hand | {"since": since, "samples": count, "stable": stable})
+            finger_same = (
+                old
+                and hand["finger_ready"]
+                and old.get("finger_ready")
+                and old.get("finger_count") == hand["finger_count"]
+            )
+            finger_since = old.get("finger_since", t) if finger_same else t
+            finger_samples = old.get("finger_samples", 0) + 1 if finger_same else 1
+            finger_stable = (
+                hand["finger_ready"]
+                and t - finger_since >= self.cfg["confirm_ms"]
+                and finger_samples >= self.cfg["min_samples"]
+            )
+            updated.append(
+                hand
+                | {
+                    "since": since,
+                    "samples": count,
+                    "stable": stable,
+                    "finger_since": finger_since,
+                    "finger_samples": finger_samples,
+                    "finger_stable": finger_stable,
+                }
+            )
         self.last, self.previous = frame, updated
         return updated

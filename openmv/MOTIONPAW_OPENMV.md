@@ -4,6 +4,8 @@
 
 当前板端运行 `motionpaw_follow_main.py`。OpenMV 采集 QVGA 320×240 图像并驱动 P4/P5 云台，电脑运行 Pose、手部和人脸识别。P4 水平、P5 俯仰沿用原厂 Timer12–15 驱动，50 Hz，500–2500 微秒脉宽标定，工作角范围 30°–150°。
 
+Wi-Fi 图传是独立的板端脚本 `motionpaw_wifi_main.py`（TCP 8081），部署和联调见 [WAVEGO_WIFI.md](WAVEGO_WIFI.md)；不要与 USB 固件同时运行。下面记录的是 USB 方案的实测状态。
+
 启动会将两轴设定为 90°。原厂源码与本轮更新前文件保存在 `hardware_backup/`。当前供电条件下已经通过双轴实际运动短测，冷启动自动运行仍未验收。
 
 ## 启动与部署

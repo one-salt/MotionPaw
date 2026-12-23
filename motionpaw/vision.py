@@ -53,6 +53,8 @@ class Keypoints:
             ("out", "down"): "LEFT",
             ("down", "out"): "RIGHT",
             ("down", "down"): "NEUTRAL",
+            ("up", "down"): "BACKWARD",
+            ("down", "up"): "BACKWARD",
         }.get(pair, "UNKNOWN")
         return Pose(frame, now, gesture, center, span)
 

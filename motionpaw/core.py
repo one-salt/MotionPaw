@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-MOVE = {"FORWARD", "LEFT", "RIGHT"}
+MOVE = {"FORWARD", "LEFT", "RIGHT", "BACKWARD"}
 TICK = 20
 REFRESH = 100
 TIMEOUT = 120
@@ -18,7 +18,7 @@ def settings(path=ROOT / "config.toml"):
     c, v, g = (cfg[k] for k in ("control", "vision", "gimbal"))
     for k, limit in {
         "fresh_ms": 300,
-        "motion_ms": 800,
+        "motion_ms": 1200,
         "ready_ms": 10000,
         "heartbeat_ms": 300,
         "max_gap_ms": 200,
@@ -33,11 +33,24 @@ def settings(path=ROOT / "config.toml"):
     }.items():
         if type(c[k]) is not int or c[k] < minimum:
             raise ValueError(k)
+    if type(c.get("hand_hold_ms", 1000)) is not int or not 500 <= c.get("hand_hold_ms", 1000) <= 2000:
+        raise ValueError("hand_hold_ms")
+    if type(c.get("hand_auto", True)) is not bool:
+        raise ValueError("hand_auto")
+    if type(c.get("arm_gestures", True)) is not bool:
+        raise ValueError("arm_gestures")
+    if type(c.get("hand_only", True)) is not bool:
+        raise ValueError("hand_only")
+    preview_fresh = c.get("preview_fresh_ms", 1500)
+    if type(preview_fresh) is not int or not c["fresh_ms"] < preview_fresh <= 5000:
+        raise ValueError("preview_fresh_ms")
     if not (
         0.65 <= v["visibility"] <= 1
         and 0.12 <= v["shoulder_ratio"] <= 1
         and 0 < v["jump_widths"] <= 1
         and 1 < v["scale_ratio"] <= 2
+        and type(v.get("live_fps", 12)) is int
+        and 5 <= v.get("live_fps", 12) <= 30
     ):
         raise ValueError("vision")
     if not (

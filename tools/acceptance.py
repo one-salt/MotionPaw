@@ -48,7 +48,18 @@ def check(log, group, name):
         reason = "device_watchdog"
     else:
         assert transitions[-1]["state"] == "STOPPED"
-        reason = transitions[-1]["reason"]
+        if group == "A6" and name in ("stale", "lost_ack"):
+            # A late frame or a missing motion ACK still stops/repeats STOP.
+            # Once fresh observations, a live link and the STOP retries are
+            # healthy, the PC returns to unarmed PREVIEW without a mouse click.
+            # The injected fault remains the reason recorded in the evidence
+            # table; this does not resume the old motion.
+            stopped = [e for e in transitions if e["reason"] == FAULTS[name]]
+            assert len(stopped) == 1
+            assert any(e["reason"] == "source_recovered" for e in transitions)
+            reason = stopped[0]["reason"]
+        else:
+            reason = transitions[-1]["reason"]
         assert all(e["ms"] < transitions[-1]["ms"] for e in moves)
     if group == "A1":
         assert (

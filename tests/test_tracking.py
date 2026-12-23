@@ -112,7 +112,9 @@ def test_live_preview_tracks_sticky_target_using_simulated_gimbal(monkeypatch, t
     app = QApplication.instance() or QApplication([])
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
-    window = Window(settings(), tmp_path, media.STUDIO)
+    cfg = settings()
+    cfg["control"]["hand_only"] = False  # The optional upper-body tracking mode still exists.
+    window = Window(cfg, tmp_path, media.STUDIO)
     window.setAttribute(Qt.WA_DontShowOnScreen)
     window.show()
 
