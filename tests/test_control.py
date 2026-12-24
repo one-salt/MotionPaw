@@ -456,7 +456,7 @@ def test_hand_only_must_be_boolean(tmp_path):
 
     path = tmp_path / "invalid-hand-only.toml"
     path.write_text(
-        (ROOT / "config.toml").read_text().replace("hand_only = true", 'hand_only = "yes"')
+        (ROOT / "config.toml").read_text().replace("hand_only = false", 'hand_only = "yes"')
     )
     with pytest.raises(ValueError, match="hand_only"):
         settings(path)
@@ -475,9 +475,11 @@ def test_arm_gestures_must_be_boolean(tmp_path):
 
 def test_arm_gestures_can_be_disabled_while_hand_actions_still_start():
     cfg = settings()
-    # The default is now genuinely hands-only: the pose model is not started.
-    assert cfg["control"]["hand_only"] is True
+    # The default restores the pose skeleton / camera-tracking UI while arm
+    # gestures remain display-only: they cannot arm or veto finger control.
+    assert cfg["control"]["hand_only"] is False
     assert cfg["control"]["arm_gestures"] is False
+    assert cfg["vision"]["live_fps"] == 12
     logs = Simulation(arm_gestures=False).run(baseline(action="FORWARD"))
     assert not [e for e in logs if e["event"] == "device_start"]
     rows = [{"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(0, 1600, 100)]
@@ -486,6 +488,37 @@ def test_arm_gestures_can_be_disabled_while_hand_actions_still_start():
     logs = Simulation(arm_gestures=False).run(rows)
     starts = [e for e in logs if e["event"] == "device_start"]
     assert [(e["ms"], e["action"]) for e in starts] == [(1600, "LEFT")]
+
+
+@pytest.mark.parametrize("people", [0, 2])
+def test_finger_action_not_vetoed_by_upper_body_error_when_arm_gestures_disabled(people):
+    rows = [{"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(0, 1400, 100)]
+    noisy = frame(1400, "STOP")
+    points = noisy["people"][0]
+    noisy["people"] = [] if people == 0 else [points, points]
+    hand = [{"finger_count": 2, "finger_ready": True, "finger_stable": False}]
+    rows.append({"ms": 1400, "frame": noisy, "hands": hand})
+    rows.extend(
+        {"ms": t, "frame": frame(t, "STOP"), "hands": hand}
+        for t in range(1500, 2300, 100)
+    )
+    log = Simulation(arm_gestures=False).run(rows)
+    errors = [e["error"] for e in log if e["event"] == "pose" and e["ms"] >= 1400]
+    assert errors and set(errors) == {""}
+    starts = [e for e in log if e["event"] == "device_start"]
+    assert [(e["ms"], e["action"]) for e in starts] == [(1400, "LEFT")]
+    assert any(e["event"] == "hand_action" and e.get("source") == "hand_only" for e in log)
+    assert not [
+        e
+        for e in log
+        if e["event"] == "transition"
+        and e.get("state") == "STOPPED"
+        and (e.get("reason") in ("target_lost", "multiple_people", "gesture_stop"))
+    ]
+    # A neutral/high-arm pose is display-only, so its STOP cannot end the hold.
+    assert any(
+        e["event"] == "command" and e.get("action") == "LEFT" for e in log
+    )
 
 
 def test_finger_action_starts_immediately_while_tracking_with_arm_gestures_disabled():
