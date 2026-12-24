@@ -8,6 +8,7 @@ from .vision import Keypoints, discontinuous
 
 
 FINGER_ACTIONS = {1: "FORWARD", 2: "LEFT", 3: "RIGHT", 4: "BACKWARD"}
+ONE_SHOT_HANDS = {"Closed_Fist": "HANDSHAKE", "Thumb_Up": "JUMP"}
 
 # These are transient availability hiccups (camera or UI heartbeat), not a
 # hardware failure or an operator stop.  They still cause an immediate STOP,
@@ -50,6 +51,9 @@ class Supervisor:
         self.state = "INIT"
         self.camera = self.ui = self.focus = self.gimbal_ok = True
         self.last = None
+        self.special_seen = None
+        self.special_absent_since = None
+        self.one_shot = None
         self.reset_tracking()
         self.transition("PREVIEW", "self_check")
 
@@ -99,6 +103,61 @@ class Supervisor:
             return
         self.ready = self.now
         self.transition("MANUAL" if manual else "READY", "manual_arm" if manual else "enabled")
+
+    def special_hand_action(self, now, hands):
+        """Fire WAVEGO's one-shot gestures once per deliberate hand pose.
+
+        These are not drive commands and never create a MOVING state.  The
+        firmware blocks its /js handler while shaking hands or jumping, so the
+        link sends them asynchronously and normal T=111 updates stay paused
+        until the link reports completion.
+        """
+        labels = [
+            h.get("gesture")
+            for h in hands
+            if isinstance(h, dict)
+            and h.get("gesture") in (*ONE_SHOT_HANDS, "Thumb_Down")
+        ]
+        label = None
+        if "Thumb_Down" in labels:
+            label = "Thumb_Down"
+        elif len(labels) == 1:
+            label = labels[0]
+        if label is not None:
+            changed = label != self.special_seen
+            self.special_seen = label
+            self.special_absent_since = None
+        else:
+            changed = False
+            if self.special_seen is not None:
+                if self.special_absent_since is None:
+                    self.special_absent_since = now
+                if now - self.special_absent_since >= self.cfg["confirm_ms"]:
+                    self.special_seen = None
+                    self.special_absent_since = None
+        if label == "Thumb_Down":
+            if changed or self.state != "STOPPED":
+                self.stop("thumb_down")
+            return True
+        if label is None or not changed:
+            return False
+        if self.state not in ("PREVIEW", "TRACKING"):
+            return False
+        if not self.focus or not self.link.online or self.link.retries:
+            return False
+        action = ONE_SHOT_HANDS[label]
+        if self.one_shot is not None or getattr(self.link, "special_pending", False):
+            return False
+        if not getattr(self.link, "can_special", False):
+            self.emit("reject", reason="unsupported_action", action=action)
+            return False
+        error = self.link.start_special(now, action)
+        if error:
+            self.emit("reject", reason=error, action=action)
+            return False
+        self.one_shot = action
+        self.emit("hand_action", gesture=label, action=action, source="one_shot")
+        return False
 
     def observe(self, data, hands=()):
         # A delayed callback retains its source epoch, never a new grant.
@@ -151,6 +210,8 @@ class Supervisor:
             # Keep the body landmarks for tracker/display only. Arm poses must
             # not authorize, redirect, or veto a hand-triggered robot action.
             pose = replace(pose, gesture="NEUTRAL")
+        if self.special_hand_action(self.now, hands):
+            return None
         active_fingers = ready_fingers(hands)
         if len(active_fingers) == 1 and not pose.error:
             count = active_fingers[0]["finger_count"]
@@ -342,6 +403,8 @@ class Supervisor:
         events = set(row.get("events", []))
         # Deadline fences run before any callback or new sample at this instant.
         fault = self.link.tick(now)
+        if self.one_shot is not None and not getattr(self.link, "special_pending", False):
+            self.one_shot = None
         if now - self.ui_time > c["heartbeat_ms"]:
             fault = "ui_timeout"
         if self.ui:
@@ -419,6 +482,7 @@ class Supervisor:
             and self.focus
             and self.link.online
             and not self.link.retries
+            and self.one_shot is None
             and stable_hand
         )
         if self.state in ("PREVIEW", "TRACKING") and self.focus and ("hand_enable" in events or auto_hand):

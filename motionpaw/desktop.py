@@ -55,6 +55,8 @@ ACTION = {
     "LEFT": "左动作",
     "RIGHT": "右动作",
     "BACKWARD": "后退",
+    "HANDSHAKE": "握手",
+    "JUMP": "跳跃",
     "": "—",
 }
 HAND_TEXT = {
@@ -62,6 +64,8 @@ HAND_TEXT = {
     "LEFT": "2 指 · 左转",
     "RIGHT": "3 指 · 右转",
     "BACKWARD": "4 指 · 后退",
+    "HANDSHAKE": "握拳 · 握手",
+    "JUMP": "拇指向上 · 跳跃",
     "HOLD": "零速保持",
     "STOP": "停止",
 }
@@ -72,6 +76,7 @@ WHY = {
     "held": "手势确认",
     "hand_immediate": "手势启动",
     "hand_action_changed": "手势切换",
+    "thumb_down": "拇指向下停止",
     "gesture_changed": "手势变化",
     "source_timeout": "画面超时",
     "gesture_stop": "双腕举起",
@@ -491,7 +496,7 @@ class Window(QMainWindow):
         for b in [self.sim, self.video, self.file]:
             a.addWidget(b)
         a.addWidget(button("重新接入 / 从头播放", lambda: self.change(self.source)))
-        a = panel(rail, "手部识别  ·  手指数控制")
+        a = panel(rail, "手部识别  ·  即时手势控制")
         self.hand_panel = a.parentWidget()
         self.hand_panel.setVisible(source != "sim")
         self.hand_rows = []
@@ -508,7 +513,7 @@ class Window(QMainWindow):
                 a.addWidget(part)
             self.hand_rows.append((title, subtitle, progress))
         note = label(
-            "实时识别单手 1–4 指后立即执行：1 指前进，2 指左转，3 指右转，4 指后退。画面超时、失焦或停止后需要复位。"
+            "1–4 指立即移动：1 前进、2 左转、3 右转、4 后退；握拳握手，拇指向上跳跃，拇指向下立即停止。一次动作不连发。"
             if self.hand_only or not self.arm_gestures
             else "单手连续保持约 0.4 秒后生效。1 指前进，2 指左转，3 指右转，4 指后退。双腕举起仍为停止。",
             "muted",
@@ -629,7 +634,7 @@ class Window(QMainWindow):
         body.addWidget(side_scroll)
         rail = QVBoxLayout(right)
         rail.setContentsMargins(0, 0, 0, 0)
-        a = panel(rail, "手势识别 · 手指数控制" if self.hand_only else "手势识别 · 手指即时控制" if not self.arm_gestures else "手势识别 · 手臂模拟控制")
+        a = panel(rail, "手势识别 · 即时手势控制" if self.hand_only else "手势识别 · 手指即时控制" if not self.arm_gestures else "手势识别 · 手臂模拟控制")
         self.gesture_panel_title = a.itemAt(0).widget()
         self.gesture = label("—", "value")
         a.addWidget(self.gesture)
@@ -794,6 +799,12 @@ class Window(QMainWindow):
             if self.hand_only:
                 if hand.get("finger_ready"):
                     subtitle.setText(f"已识别 {hand['finger_count']} 指，立即执行")
+                elif hand.get("gesture") == "Closed_Fist":
+                    subtitle.setText("握拳 → 握手")
+                elif hand.get("gesture") == "Thumb_Up":
+                    subtitle.setText("拇指向上 → 跳跃")
+                elif hand.get("gesture") == "Thumb_Down":
+                    subtitle.setText("拇指向下 → 立即停止")
                 elif hand["issue"] == "短时光流跟踪":
                     subtitle.setText("短时补偿，动作停用")
                 elif hand["issue"]:
@@ -841,7 +852,7 @@ class Window(QMainWindow):
         for _, _, bar in self.hand_rows:
             bar.setVisible(not immediate_hand)
         self.gesture_panel_title.setText(
-            "手势识别 · 手指数控制" if self.hand_only else "手势识别 · 手指即时控制" if not self.arm_gestures else "手势识别 · 手臂模拟控制"
+            "手势识别 · 即时手势控制" if self.hand_only else "手势识别 · 手指即时控制" if not self.arm_gestures else "手势识别 · 手臂模拟控制"
         )
         state = s["state"]
         pose = s["pose"]
@@ -945,11 +956,15 @@ class Window(QMainWindow):
             if self.openmv_live
             else ("关闭相机跟随（模拟）" if s["track_enabled"] else "启用相机跟随（模拟）")
         )
-        self.gesture.setText(
-            (HAND_TEXT if immediate_hand else TEXT).get(pose.gesture, "—") if pose else "—"
-        )
+        one_shot = s.get("one_shot")
+        if one_shot:
+            self.gesture.setText(HAND_TEXT.get(one_shot, ACTION.get(one_shot, one_shot)) + " · 执行中")
+        else:
+            self.gesture.setText(
+                (HAND_TEXT if immediate_hand else TEXT).get(pose.gesture, "—") if pose else "—"
+            )
         self.duration.setText(
-            "识别到 1–4 指手势后立即执行"
+            "1–4 指立即执行 · 握拳握手 · 拇指上跳 / 下停"
             if immediate_hand
             else f"候选保持   {s['held']} / {self.cfg['confirm_ms']} ms"
         )
@@ -1009,7 +1024,7 @@ class Window(QMainWindow):
         for b in self.jogs:
             b.setEnabled(state == "MANUAL")
         hint = {
-            "PREVIEW": "保持单手 1–4 指稳定会自动启动手部控制；也可以选择操作者后启用完整姿态控制。"
+            "PREVIEW": "保持单手指势会自动启动手部控制；也可以选择操作者后启用完整姿态控制。"
             if hand_ok
             else "点击画面中的人或选择操作者，保持单人入镜 1 秒。"
             if s["selected"] is None
@@ -1027,7 +1042,7 @@ class Window(QMainWindow):
             ),
         }[state]
         if s.get("focused", True) is False and state == "PREVIEW":
-            hint = "窗口未聚焦。点击此窗口后，单手 1–4 指保持稳定会自动开始手部控制。"
+            hint = "窗口未聚焦。点击此窗口后，抬手做手势即可开始手部控制。"
         elif pose and pose.error and state != "STOPPED":
             hint = WHY.get(pose.error, pose.error) + "，请让肩、肘和手腕完整入镜。"
         if s["track_enabled"]:
@@ -1049,7 +1064,12 @@ class Window(QMainWindow):
                 ),
                 None,
             )
-            if state == "STOPPED":
+            if s.get("one_shot"):
+                hint = (
+                    f"正在执行{ACTION.get(s['one_shot'], s['one_shot'])}… "
+                    "机器狗会先完成这个动作；期间普通控制/急停可能无法即时响应，请等结束后再举手势。"
+                )
+            elif state == "STOPPED":
                 hint = (
                     "已立即停车；画面与网络恢复后会自动回到预览，再次举手势即可。"
                     if s["reason"] in RECOVERABLE_STOPS
@@ -1071,8 +1091,8 @@ class Window(QMainWindow):
                 )
             else:
                 hint = (
-                    "举起单手伸出 1–4 指：1 指前进，2 指左转，3 指右转，4 指后退。"
-                    "识别到即刻执行；画面或网络超时会立即停车，恢复后自动回到预览；失焦后需要人工复位。"
+                    "举起单手：1–4 指立即前进/左转/右转/后退；握拳握手，拇指向上跳跃，拇指向下立即停止。"
+                    "画面或网络超时会自动停车，恢复后回到预览；失焦后需要人工复位。"
                 )
         if not s["ready"]:
             hint = "正在加载本地模型或打开视频源…"

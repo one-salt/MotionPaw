@@ -8,6 +8,16 @@ from typing import Protocol
 from .core import MOVE, REFRESH, TIMEOUT, TOKEN, WATCHDOG
 
 
+# WAVEGO firmware runs these two T=112 routines synchronously inside the /js
+# request.  Handshake is roughly 5 s and jump roughly 2 s; the normal 0.3 s
+# drive deadline must not be used for them, and the GUI must not block on them.
+SPECIAL_ACTIONS = {
+    "HANDSHAKE": {"T": 112, "func": 2},
+    "JUMP": {"T": 112, "func": 3},
+}
+SPECIAL_TIMEOUT = 10.0
+
+
 def _probe_wavego(host, timeout=0.25):
     """Return the host only when the documented JSON endpoint answers like WAVEGO."""
     import json
@@ -139,6 +149,8 @@ class SimLink:
     """One in-flight operation. STOP cancels waiting, not already travelling packets."""
 
     can_retarget_action = False
+    can_special = True
+    special_pending = False
 
     def __init__(self, dog, emit):
         self.dog, self.emit = dog, emit
@@ -203,6 +215,30 @@ class SimLink:
             return "invalid_ack"
         self.session, self.token = ack["session"], ack["next_token"]
 
+    def start_special(self, now, action):
+        packet = SPECIAL_ACTIONS.get(action)
+        if packet is None:
+            return "unsupported_action"
+        self.seq += 1
+        self.sent = now
+        self.emit(
+            "command",
+            packet=packet,
+            action=action,
+            command_seq=self.seq,
+            valid_until_ms=None,
+            one_shot=True,
+        )
+        self.emit(
+            "response",
+            command_seq=self.seq,
+            latency_ms=0,
+            response_type="sim_ack",
+            ack={"ok": True, "applied": action, "reply": "simulated"},
+            one_shot=True,
+        )
+        return None
+
     def stop(self, now):
         self.pending = None
         if self.retries:
@@ -233,6 +269,7 @@ class WavegoLink:
     # Each T=111 write fully specifies FB/LR, so a new hand gesture can replace
     # the direction atomically without an old in-flight motor command.
     can_retarget_action = True
+    can_special = True
 
     ACTIONS = {
         "STOP": {"T": 111, "FB": 0, "LR": 0},
@@ -258,13 +295,20 @@ class WavegoLink:
         self.last_response = None
         self.last_error = ""
         self.action = "STOP"
+        self.special_job = None
 
-    def _send(self, command):
+    @property
+    def special_pending(self):
+        job = self.special_job
+        return bool(job is not None and not job.get("reported", False))
+
+    def _send(self, command, timeout=None):
+        wait = self.timeout if timeout is None else timeout
         if self.endpoint.startswith("serial:"):
             import json
             import serial
             port = self.endpoint.partition(":")[2]
-            with serial.Serial(port, baudrate=115200, timeout=self.timeout, write_timeout=self.timeout) as ser:
+            with serial.Serial(port, baudrate=115200, timeout=wait, write_timeout=wait) as ser:
                 ser.write((json.dumps(command, separators=(",", ":")) + "\n").encode())
                 # The vendor examples do not require a response. Read a short optional line.
                 reply = ser.readline().decode(errors="replace").strip()
@@ -280,7 +324,7 @@ class WavegoLink:
                 endpoint = "https://" + endpoint.partition(":")[2]
             base = endpoint.rstrip("/") + "/js"
             query = urlencode({"json": json.dumps(command, separators=(",", ":"))})
-            with urlopen(base + "?" + query, timeout=self.timeout) as response:
+            with urlopen(base + "?" + query, timeout=wait) as response:
                 return response.read(512).decode(errors="replace") or f"HTTP {response.status}"
         raise ValueError("机器人地址应为 http:192.168.4.1 或 serial:COM20")
 
@@ -317,6 +361,41 @@ class WavegoLink:
         self.emit("response", command_seq=self.seq, latency_ms=0, response_type="hardware_ack", ack={"ok": True, "applied": action, "reply": reply})
         return None
 
+    def start_special(self, now, action):
+        """Start a blocking WAVEGO action without blocking control/rendering."""
+        packet = SPECIAL_ACTIONS.get(action)
+        if packet is None:
+            return "unsupported_action"
+        if self.special_pending:
+            return "special_busy"
+        if not self.online or self.retries:
+            return "link_not_ready"
+        self.seq += 1
+        self.sent = now
+        job = {
+            "action": action,
+            "packet": packet,
+            "seq": self.seq,
+            "done": False,
+            "reported": False,
+            "reply": "",
+            "error": None,
+            "timeout": SPECIAL_TIMEOUT,
+        }
+        self.special_job = job
+        self.last_error = ""
+
+        def work():
+            try:
+                job["reply"] = self._send(packet, timeout=job["timeout"])
+            except Exception as exc:
+                job["error"] = str(exc)
+            finally:
+                job["done"] = True
+
+        Thread(target=work, name="wavego-special", daemon=True).start()
+        return None
+
     def _try_stop(self, now):
         self.seq += 1
         self.sent = now
@@ -336,16 +415,52 @@ class WavegoLink:
         self.issue(now, "STOP", "STOP")
 
     def tick(self, now):
+        fault = None
+        job = self.special_job
+        if job is not None and job["done"] and not job["reported"]:
+            job["reported"] = True
+            if job["error"] is None:
+                self.online = True
+                self.last_response = job["reply"]
+                self.emit(
+                    "command",
+                    packet=job["packet"],
+                    action=job["action"],
+                    command_seq=job["seq"],
+                    valid_until_ms=None,
+                    one_shot=True,
+                )
+                self.emit(
+                    "response",
+                    command_seq=job["seq"],
+                    latency_ms=None,
+                    response_type="hardware_ack",
+                    ack={"ok": True, "applied": job["action"], "reply": job["reply"]},
+                    one_shot=True,
+                )
+            else:
+                self.online = False
+                self.last_error = job["error"]
+                self.emit(
+                    "response",
+                    command_seq=job["seq"],
+                    latency_ms=None,
+                    response_type="no_reply",
+                    ack=None,
+                    reason=self.last_error,
+                    one_shot=True,
+                )
+                fault = "robot_timeout"
         if self.retries and now >= self.retries[0]:
             self.retries.pop(0)
             self._try_stop(now)
-        elif not self.online and now - self.sent >= 500:
+        elif fault is None and not self.online and now - self.sent >= 500:
             # The robot's control endpoint may be briefly unreachable.  Keep
             # retrying the safe STOP command (never the last motion) so the
             # link can recover without restarting MotionPaw.  A later fresh
             # hand gesture is still required to authorize any new motion.
             self._try_stop(now)
-        return None
+        return fault
 
     def cancel(self):
         self.pending = None
@@ -425,7 +540,7 @@ class AutoWavegoLink(WavegoLink):
             if not self.discovering and now >= self._next_discovery_at:
                 self._begin_discovery()
             return None
-        super().tick(now)
+        fault = super().tick(now)
         if self.online:
             self._offline_since = None
         elif self._offline_since is None:
@@ -438,4 +553,4 @@ class AutoWavegoLink(WavegoLink):
             and now >= self._next_discovery_at
         ):
             self._begin_discovery()
-        return None
+        return fault

@@ -933,6 +933,7 @@ class Desktop:
             "robot_endpoint": getattr(self.link, "endpoint", self.robot_endpoint or ""),
             "robot_online": bool(self.link.online),
             "robot_discovering": bool(getattr(self.link, "discovering", False)),
+            "one_shot": pc.one_shot or "",
             "last_cmd": self.last_cmd,
             "ack": self.response,
             "reason": self.reason,
