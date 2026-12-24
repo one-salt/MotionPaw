@@ -15,9 +15,7 @@ motion_ms = 1000
 hand_hold_ms = 1000
 hand_auto = true
 arm_gestures = false
-# Keep the upper-body skeleton / camera tracking UI available, but never let
-# arm poses authorize or veto a finger command (arm_gestures = false).
-hand_only = false
+hand_only = true
 ready_ms = 10000
 heartbeat_ms = 300
 

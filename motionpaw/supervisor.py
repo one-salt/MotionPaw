@@ -225,22 +225,31 @@ class Supervisor:
         if self.special_hand_action(self.now, hands):
             return None
         active_fingers = ready_fingers(hands)
-        if len(active_fingers) == 1 and (not pose.error or not self.arm_gestures):
+        if len(active_fingers) == 1 and not pose.error:
             count = ready_finger_count(active_fingers[0])
             action = FINGER_ACTIONS[count]
-            hand_fallback = bool(pose.error)
-            if hand_fallback:
-                # Arm gestures are display-only here. A missing / ambiguous
-                # upper body (for example a second person in the room) must
-                # not veto or stop an explicitly finger-authorized action.
-                pose = replace(
-                    pose,
-                    done_ms=self.now,
-                    center=(f.width / 2, f.height * 0.45),
-                    span=max(1.0, f.width * 0.2),
-                    error="",
-                )
             pose = replace(pose, gesture=action)
+            self.hand_hold_action = action
+            self.hand_hold_until = self.now + self.cfg.get("hand_hold_ms", 1000)
+            self.emit("hand_action", gesture=f"{count}_fingers", fingers=count, action=action)
+        elif len(active_fingers) == 1 and pose.error in (
+            "target_lost",
+            "keypoints",
+            "too_small",
+        ):
+            # Hand control can operate when the upper body is outside the
+            # frame. Use the optical center for the gimbal input and keep the
+            # explicit hand authorization requirement in the control loop.
+            count = ready_finger_count(active_fingers[0])
+            action = FINGER_ACTIONS[count]
+            pose = replace(
+                pose,
+                done_ms=self.now,
+                gesture=action,
+                center=(f.width / 2, f.height * 0.45),
+                span=max(1.0, f.width * 0.2),
+                error="",
+            )
             self.hand_hold_action = action
             self.hand_hold_until = self.now + self.cfg.get("hand_hold_ms", 1000)
             self.emit(
@@ -248,7 +257,7 @@ class Supervisor:
                 gesture=f"{count}_fingers",
                 fingers=count,
                 action=action,
-                **({"source": "hand_only"} if hand_fallback else {}),
+                source="hand_only",
             )
         elif (
             self.hand_mode
