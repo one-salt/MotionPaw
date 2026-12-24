@@ -253,7 +253,22 @@ def test_hand_only_preview_journal_and_switch(monkeypatch, tmp_path):
         )
         assert window.hand_panel.isVisible() and not window.select.isEnabled()
         assert not window.select.isVisible() and not window.enable.isVisible()
-        assert not window.follow_button.isVisible()
+        assert window.follow_button.isVisible()
+        assert window.follow_button.isEnabled()
+        assert "追手" in window.follow_button.text()
+        window.follow_button.click()
+        wait(lambda: window.engine.output["track_enabled"])
+        wait(lambda: window.engine.output["track_target"] is not None)
+        tracked = window.engine.output
+        assert tracked["track_target"].source == "双手"
+        assert tracked["track_target"].hands == 2
+        assert tracked["track_candidates"] and all(
+            candidate.source in ("手部", "双手") for candidate in tracked["track_candidates"]
+        )
+        assert "只跟随平滑后的手部关键点" in window.hint.text()
+        assert not window.select.isVisible() and not window.enable.isVisible()
+        window.follow_button.click()
+        wait(lambda: not window.engine.output["track_enabled"])
         assert window.engine.output["action"] == "STOP"
         assert not window.viewer.grab().isNull()
         assert not window.sources_dialog.isVisible()
@@ -273,3 +288,66 @@ def test_hand_only_preview_journal_and_switch(monkeypatch, tmp_path):
     events = [json.loads(line) for line in log.splitlines()]
     assert any(e.get("hand_stable") == "1|1" for e in events)
     assert all(e["event"] != "device_start" for e in events)
+
+
+def test_hand_only_follow_starts_on_one_hand_without_pose_model(monkeypatch, tmp_path):
+    class FakeHands:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def infer(self, *args):
+            return [hand(60)]
+
+    def forbidden_pose(*args, **kwargs):
+        pytest.fail("hand-only follow must not open the upper-body model")
+
+    cfg = settings()
+    cfg["control"]["hand_only"] = True
+    cfg["control"]["hand_auto"] = False
+    monkeypatch.setattr(runtime, "Landmarker", forbidden_pose)
+    monkeypatch.setattr(runtime, "HandModel", FakeHands)
+    app = QApplication.instance() or QApplication([])
+    window = Window(cfg, tmp_path, media.STUDIO)
+    window.setAttribute(Qt.WA_DontShowOnScreen)
+    window.show()
+
+    def wait(predicate):
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            app.processEvents()
+            if predicate():
+                return
+            time.sleep(0.01)
+        pytest.fail(str(window.engine.error or window.engine.output))
+
+    try:
+        wait(lambda: bool(window.engine.output and window.engine.output["hands"]))
+        assert window.follow_button.isVisible() and window.follow_button.isEnabled()
+        assert not window.engine.output["track_enabled"]
+        window.follow_button.click()
+        wait(lambda: window.engine.output["track_enabled"])
+        wait(
+            lambda: window.engine.output["track_target"] is not None
+            and abs(window.engine.output["track_angles"][0]) > 0.2
+        )
+        out = window.engine.output
+        assert out["track_status"] == "手部跟随中"
+        assert len(out["track_candidates"]) == 1
+        assert out["track_candidates"][0].source == "手部"
+        assert out["track_candidates"][0].hands == 1
+        # The lone hand is well left of centre: the simulated gimbal must pan
+        # toward it using hand geometry only. No pose object was ever opened.
+        assert out["track_angles"][0] < -0.2
+        assert out["pose"].frame.people == []
+        assert out["hands"][0]["finger_count"] == 1
+        assert "追手：手部跟随中" in window.hint.text()
+        assert window.viewer.track_boxes
+        window.follow_button.click()
+        wait(lambda: not window.engine.output["track_enabled"])
+        assert window.engine.output["track_status"] == "手部跟随关闭"
+        assert window.follow_button.isEnabled()
+    finally:
+        window.close()

@@ -9,7 +9,7 @@ from motionpaw import media, runtime
 from motionpaw.core import settings
 from motionpaw.desktop import STYLE, Window
 from motionpaw.hands import observation
-from motionpaw.tracking import Target, TargetTracker, candidates
+from motionpaw.tracking import HandTracker, Target, TargetTracker, candidates
 
 
 def pose(cx, cy=100, span=60):
@@ -82,6 +82,36 @@ def test_ambiguous_auto_selection_resets_single_timer():
     assert tracker.update([a], 0)[0] == a
     assert tracker.update([a, b], 300) == (None, "多人，请点选")
     assert tracker.update([a], 400) == (a, "正在确认单人")
+
+
+def test_hand_tracker_acquires_immediately_and_follows_the_same_visible_hand():
+    hand = Target((70.0, 120.0), (70.0, 110.0), 38, (45, 70, 95, 150), "手部", 1)
+    tracker = HandTracker()
+    assert tracker.update([], 0) == (None, "等待手部入镜")
+    assert not tracker.locked
+
+    # A lone hand needs no body-style identity confirmation before panning.
+    assert tracker.update([hand], 0) == (hand, "手部跟随中")
+    assert tracker.locked and not tracker.lost
+
+    # Follow real translation beyond the old body-identity association radius.
+    moved = replace(hand, anchor=(150.0, 122.0), center=(150.0, 112.0))
+    assert tracker.update([moved], 100) == (moved, "手部跟随中")
+    other = replace(hand, anchor=(280.0, 120.0), center=(280.0, 110.0))
+    near = replace(moved, anchor=(158.0, 124.0), center=(158.0, 114.0))
+    assert tracker.update([other, near], 200) == (near, "手部跟随中")
+
+    # Loss freezes the gimbal; reappearance resumes the nearest visible hand.
+    assert tracker.update([], 300) == (None, "手部暂时丢失，保持云台")
+    assert tracker.locked and tracker.lost
+    assert tracker.update([other], 400) == (other, "手部跟随中")
+    assert not tracker.lost
+
+    # Two separated hands stay ambiguous until one is explicitly clicked.
+    tracker.reset()
+    assert tracker.update([hand, other], 0) == (None, "多只手，请点选要跟随的手部")
+    assert tracker.select([hand, other], other.anchor) is other
+    assert tracker.update([hand, other], 100)[0] is other
 
 
 def test_live_preview_tracks_sticky_target_using_simulated_gimbal(monkeypatch, tmp_path):

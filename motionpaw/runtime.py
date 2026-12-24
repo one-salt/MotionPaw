@@ -21,7 +21,7 @@ from .robot import SimLink, VirtualDog, WavegoLink
 from .samples import frame
 from .supervisor import Supervisor
 from .temporal import DetectionBridge
-from .tracking import TargetTracker
+from .tracking import HandTracker, TargetTracker
 from .tracking import candidates as tracking_candidates
 
 
@@ -519,7 +519,8 @@ class Desktop:
             hand_only=self.hand_only,
         )
         self.hand_preview = HandPreview(self.pc.cfg)
-        self.target_tracker = TargetTracker()
+        # Hand-only mode must never depend on pose/body evidence for framing.
+        self.target_tracker = HandTracker() if self.hand_only else TargetTracker()
         self.track_candidates = []
         self.track_target = None
         self.track_status = "跟随预览关闭"
@@ -540,7 +541,11 @@ class Desktop:
         self.track_candidates = []
         self.track_target = None
         self.track_gimbal.hold()
-        self.track_status = "等待目标" if self.track_enabled else "跟随预览关闭"
+        self.track_status = (
+            ("手部跟随中" if self.hand_only else "等待目标")
+            if self.track_enabled
+            else ("手部跟随关闭" if self.hand_only else "跟随预览关闭")
+        )
         self.tracking_invalidated = None
         self._diag_attempts = 0
         self._diag_reconnects = 0
@@ -631,20 +636,18 @@ class Desktop:
                     self.track_target = selected
                     self.track_status = "目标已锁定"
             elif key == "follow_toggle":
-                if self.hand_only:
-                    continue
                 self.manual_gimbal = None
                 self.track_enabled = bool(value)
                 if not self.track_enabled:
                     self.track_gimbal.hold()
                     self.stream.hold_gimbal()
-                    self.track_status = "跟随预览关闭"
+                    self.track_status = "手部跟随关闭" if self.hand_only else "跟随预览关闭"
                 else:
                     self.track_gimbal.hold()
                     self.target_tracker.reset()
                     if self.stream.gimbal_angles is not None:
                         self.track_gimbal.angles = [a - 90 for a in self.stream.gimbal_angles]
-                    self.track_status = "等待目标"
+                    self.track_status = "等待手部入镜" if self.hand_only else "等待目标"
             elif key == "gimbal_center":
                 self.move_gimbal()
             elif key == "gimbal_step":
@@ -797,10 +800,20 @@ class Desktop:
                     camera_source=str(self.stream.source),
                 )
             else:
-                self.track_candidates = (
-                    []
-                    if self.hand_only
-                    else tracking_candidates(
+                if self.hand_only:
+                    # Aim only with smoothed hand landmarks.  In particular,
+                    # do not read people/faces here even if a malformed or
+                    # stale worker payload happens to contain them.
+                    self.track_candidates = tracking_candidates(
+                        [],
+                        row["hands"],
+                        [],
+                        data["width"],
+                        data["height"],
+                        self.cfg["vision"]["visibility"],
+                    )
+                else:
+                    self.track_candidates = tracking_candidates(
                         data["people"],
                         hands,
                         faces,
@@ -808,7 +821,6 @@ class Desktop:
                         data["height"],
                         self.cfg["vision"]["visibility"],
                     )
-                )
             if self.track_enabled and not invalidated:
                 target, self.track_status = self.target_tracker.update(
                     self.track_candidates, pc.last.frame.request_ms

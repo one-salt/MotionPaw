@@ -322,3 +322,56 @@ class TargetTracker:
         self.lost = False
         self.last_target, self.last_seen = target, timestamp
         return target, "已锁定"
+
+
+class HandTracker:
+    """Frame one visible hand without using person identity or pose evidence.
+
+    This tracker only aims the camera; it never grants motion authority.  It
+    acquires a lone hand on the first accepted frame so the gimbal does not
+    wait for the body tracker's 500 ms identity lock.  When two separated hands
+    are visible the operator can pick one from the candidate boxes.  Once
+    following, the nearest hand to the previous wrist anchor is kept; if it
+    leaves view the gimbal holds position until a hand is visible again.
+    """
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.anchor = None
+        self.span = 0
+        self.locked = False
+        self.lost = False
+        self.last_target = None
+        self.last_seen = None
+
+    def select(self, targets, point=None):
+        if not targets:
+            return None
+        if point is not None:
+            target = min(targets, key=lambda t: dist(t.anchor, point))
+        elif len(targets) == 1:
+            target = targets[0]
+        else:
+            return None
+        self.anchor, self.span = target.anchor, target.span
+        self.locked, self.lost = True, False
+        self.last_target = target
+        return target
+
+    def update(self, targets, timestamp=0):
+        if not targets:
+            self.lost = self.locked
+            return None, "手部暂时丢失，保持云台" if self.locked else "等待手部入镜"
+        if not self.locked:
+            if len(targets) != 1:
+                return None, "多只手，请点选要跟随的手部"
+            target = targets[0]
+            self.locked = True
+        else:
+            target = min(targets, key=lambda t: dist(t.anchor, self.anchor))
+        self.anchor, self.span = target.anchor, target.span
+        self.last_target, self.last_seen = target, timestamp
+        self.lost = False
+        return target, "手部跟随中"

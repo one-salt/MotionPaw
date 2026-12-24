@@ -574,7 +574,13 @@ class Window(QMainWindow):
         self.seek.hide()
         center.addWidget(self.seek)
         self.follow_button = button(
-            "启用相机跟随（实物 30°–150°）" if self.openmv_live else "启用相机跟随（模拟）",
+            (
+                "启用追手（实物 30°–150°）"
+                if self.hand_only
+                else "启用相机跟随（实物 30°–150°）"
+            )
+            if self.openmv_live
+            else ("启用追手（模拟）" if self.hand_only else "启用相机跟随（模拟）"),
             lambda: self.engine.send(
                 "follow_toggle",
                 not bool(self.engine.output and self.engine.output["track_enabled"]),
@@ -584,7 +590,11 @@ class Window(QMainWindow):
         toolbar.addWidget(self.follow_button, 1)
         toolbar.addWidget(button("切换视频源", self.show_sources))
         center.addLayout(toolbar)
-        self.follow_button.setVisible(not self.hand_only)
+        self.follow_button.setToolTip(
+            "只跟随画面中的手部位置；不使用肩颈、头部或人体模型。"
+            if self.hand_only
+            else "跟随画面中的人体、头部或手部。"
+        )
         recovery = QHBoxLayout()
         self.gimbal_buttons = [
             button("云台回中", lambda: self.engine.send("gimbal_center")),
@@ -847,7 +857,12 @@ class Window(QMainWindow):
             return
         self.hand_only = engine.hand_only
         immediate_hand = self.hand_only or not self.arm_gestures
-        self.follow_button.setVisible(not self.hand_only)
+        self.follow_button.setVisible(True)
+        self.follow_button.setToolTip(
+            "只跟随画面中的手部位置；不使用肩颈、头部或人体模型。"
+            if self.hand_only
+            else "跟随画面中的人体、头部或手部。"
+        )
         self.select.setVisible(not self.hand_only)
         self.enable.setVisible(not self.hand_only)
         self.progress.setVisible(not immediate_hand)
@@ -938,7 +953,7 @@ class Window(QMainWindow):
                 if s["gimbal_supported"]
                 else "OpenMV 相机实时   ·   云台固件待确认"
             )
-        self.follow_button.setEnabled(not sim and not s["error"] and not self.hand_only)
+        self.follow_button.setEnabled(not sim and not s["error"])
         physical = isinstance(s["source"], str) and s["source"].startswith("openmv:")
         self.gimbal_controls.setVisible(physical)
         self.gimbal_readout.setVisible(physical)
@@ -949,14 +964,11 @@ class Window(QMainWindow):
             f"板端设定回报  水平 {ack_angles[0]}°  俯仰 {ack_angles[1]}°  ·  手动调整会关闭跟随"
             if ack_angles is not None else "等待板端角度设定回报"
         )
+        follow_verb = "关闭追手" if self.hand_only else "关闭相机跟随"
+        follow_start = "启用追手" if self.hand_only else "启用相机跟随"
+        follow_scope = "（实物 30°–150°）" if self.openmv_live else "（模拟）"
         self.follow_button.setText(
-            (
-                "关闭相机跟随（实物 30°–150°）"
-                if s["track_enabled"]
-                else "启用相机跟随（实物 30°–150°）"
-            )
-            if self.openmv_live
-            else ("关闭相机跟随（模拟）" if s["track_enabled"] else "启用相机跟随（模拟）")
+            (follow_verb if s["track_enabled"] else follow_start) + follow_scope
         )
         one_shot = s.get("one_shot")
         if one_shot:
@@ -1047,14 +1059,6 @@ class Window(QMainWindow):
             hint = "窗口未聚焦。点击此窗口后，抬手做手势即可开始手部控制。"
         elif pose and pose.error and state != "STOPPED":
             hint = WHY.get(pose.error, pose.error) + "，请让肩、肘和手腕完整入镜。"
-        if s["track_enabled"]:
-            hint = s["track_status"] + "。点击候选框可选定目标。"
-            if not self.openmv_live:
-                hint += "跟随角度仅为模拟。"
-            elif s["gimbal_supported"] is False:
-                hint += "当前板端固件尚未报告云台接口，舵机命令未发送。"
-            else:
-                hint += "头脸优先，其次手部、身体。舵机范围 30°–150°。"
         if s["hands"] and pose and pose.error and not s["track_enabled"]:
             hint = "手部预览可用。若要启用手臂控制，请让一人的肩、肘和手腕完整入镜。"
         if immediate_hand:
@@ -1097,6 +1101,25 @@ class Window(QMainWindow):
                     "举起单手：1–4 指立即前进/左转/右转/后退；握拳握手，拇指向上跳跃，拇指向下立即停止。"
                     "画面或网络超时会自动停车，恢复后回到预览；失焦后需要人工复位。"
                 )
+        if s["track_enabled"]:
+            if self.hand_only:
+                hint = (
+                    f"追手：{s['track_status']}。只跟随平滑后的手部关键点，不启用肩颈或人体模型。"
+                )
+                if not self.openmv_live:
+                    hint += "跟随角度仅为模拟。"
+                elif s["gimbal_supported"] is False:
+                    hint += "当前板端固件尚未报告云台接口，舵机命令未发送。"
+                else:
+                    hint += "多只手时可点击候选框选一只；舵机范围 30°–150°。"
+            else:
+                hint = s["track_status"] + "。点击候选框可选定目标。"
+                if not self.openmv_live:
+                    hint += "跟随角度仅为模拟。"
+                elif s["gimbal_supported"] is False:
+                    hint += "当前板端固件尚未报告云台接口，舵机命令未发送。"
+                else:
+                    hint += "头脸优先，其次手部、身体。舵机范围 30°–150°。"
         if not s["ready"]:
             hint = "正在加载本地模型或打开视频源…"
         if s["error"]:
@@ -1122,7 +1145,8 @@ class Window(QMainWindow):
             f"虚拟往返   {'0 ms' if s['ack'] else '—'}       记录   {engine.journal.run_id[:8]}"
         )
         self.status.setText(
-            f"{s['log_error'] or detail}"
+            (f"追手  {s['track_status']}  ·  " if s["track_enabled"] else "")
+            + f"{s['log_error'] or detail}"
             if self.hand_only
             else f"相机跟随  {s['track_status']}  ·  "
             f"{('实物 30°–150°' if s['gimbal_supported'] else '舵机接口未就绪') if self.openmv_live else '仅模拟角度'}  |  {s['log_error'] or detail}"
