@@ -732,3 +732,69 @@ def test_ui_heartbeat_resume_requires_a_new_hand_gesture_to_move():
     starts = [(e["ms"], e["action"]) for e in log if e["event"] == "device_start"]
     assert starts == [(2200, "LEFT")]
     assert not [e for e in log if e["event"] == "device_start" and e["ms"] < 2200]
+
+
+def test_unconfirmed_hand_frame_cannot_start_motion_while_command_is_immediate():
+    rows = [{"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(0, 1600, 100)]
+    rows.append(
+        {
+            "ms": 1600,
+            "frame": frame(1600, "NEUTRAL"),
+            "hands": [{"finger_count": 2, "finger_ready": True, "finger_command": None}],
+        }
+    )
+    rows.append(
+        {
+            "ms": 1700,
+            "frame": frame(1700, "NEUTRAL"),
+            "hands": [{"finger_count": 1, "finger_ready": True, "finger_command": 1}],
+        }
+    )
+    log = Simulation(arm_gestures=False).run(rows)
+    starts = [(e["ms"], e["action"]) for e in log if e["event"] == "device_start"]
+    assert starts == [(1700, "FORWARD")]
+
+
+def test_pending_hand_switch_holds_previous_direction_until_command_confirms():
+    rows = [{"ms": t, "frame": frame(t, "NEUTRAL")} for t in range(0, 1600, 100)]
+    rows.append(
+        {
+            "ms": 1600,
+            "frame": frame(1600, "NEUTRAL"),
+            "hands": [{"finger_count": 1, "finger_ready": True, "finger_command": 1}],
+        }
+    )
+    rows.append(
+        {
+            "ms": 1700,
+            "frame": frame(1700, "NEUTRAL"),
+            "hands": [{"finger_count": 2, "finger_ready": True, "finger_command": None}],
+        }
+    )
+    rows.append(
+        {
+            "ms": 1800,
+            "frame": frame(1800, "NEUTRAL"),
+            "hands": [{"finger_count": 2, "finger_ready": True, "finger_command": 2}],
+        }
+    )
+    sim = Simulation(arm_gestures=False)
+    sim.link.can_retarget_action = True
+    log = sim.run(rows)
+    assert [(e["ms"], e["action"]) for e in log if e["event"] == "device_start"] == [
+        (1600, "FORWARD")
+    ]
+    assert [(e["ms"], e["action"]) for e in log if e["event"] == "hand_action_changed"] == [
+        (1800, "LEFT")
+    ]
+    # While waiting for the vote the held FORWARD command is still emitted;
+    # the strict simulator only rejects replacing the already in-flight action
+    # at 1800 with invalid_ack (WavegoLink supports atomic retarget).
+    assert any(
+        e["event"] == "hand_hold" and e["action"] == "FORWARD" and e["ms"] == 1700 for e in log
+    )
+    assert not [
+        e
+        for e in log
+        if e["event"] == "transition" and e["ms"] == 1700 and e.get("reason") == "gesture_changed"
+    ]

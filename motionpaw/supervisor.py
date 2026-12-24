@@ -27,14 +27,26 @@ RECOVERABLE_STOPS = frozenset(
 )
 
 
+def ready_finger_count(hand):
+    """Return the debounced command count, or None when this frame may not move.
+
+    ``HandPreview`` supplies ``finger_command``: the first valid count is
+    immediate, while a direction change waits for a short majority/dwell.
+    Hand dictionaries from simulations or older recordings do not have that
+    key; they keep the legacy ready/stable behavior.
+    """
+    if "finger_command" in hand:
+        count = hand["finger_command"]
+        return count if count in FINGER_ACTIONS else None
+    if not hand.get("finger_ready", hand.get("finger_stable", False)):
+        return None
+    count = hand.get("finger_count")
+    return count if count in FINGER_ACTIONS else None
+
+
 def ready_fingers(hands):
-    """A geometrically ready finger count is actionable on its first frame."""
-    return [
-        h
-        for h in hands
-        if h.get("finger_ready", h.get("finger_stable", False))
-        and h.get("finger_count") in FINGER_ACTIONS
-    ]
+    """Hands carrying an actionable, already-debounced finger command."""
+    return [h for h in hands if ready_finger_count(h) is not None]
 
 
 class Supervisor:
@@ -214,7 +226,7 @@ class Supervisor:
             return None
         active_fingers = ready_fingers(hands)
         if len(active_fingers) == 1 and not pose.error:
-            count = active_fingers[0]["finger_count"]
+            count = ready_finger_count(active_fingers[0])
             action = FINGER_ACTIONS[count]
             pose = replace(pose, gesture=action)
             self.hand_hold_action = action
@@ -228,7 +240,7 @@ class Supervisor:
             # Hand control can operate when the upper body is outside the
             # frame. Use the optical center for the gimbal input and keep the
             # explicit hand authorization requirement in the control loop.
-            count = active_fingers[0]["finger_count"]
+            count = ready_finger_count(active_fingers[0])
             action = FINGER_ACTIONS[count]
             pose = replace(
                 pose,
@@ -362,11 +374,11 @@ class Supervisor:
                 self.neutral = t
             return
         if self.state == "MOVING":
-            # Hand control is direct manipulation: a newly recognised finger
-            # count can replace the active direction without a stability wait
-            # or a manual reset. Hardware links (WavegoLink) replace T=111
-            # atomically; the strict simulated device reports invalid_ack and
-            # the normal failure path stops it.
+            # Hand control is direct manipulation once the short debounce in
+            # HandPreview has confirmed a different finger command. A single
+            # conflicting frame never reaches this branch. Hardware links
+            # (WavegoLink) replace T=111 atomically; the strict simulated
+            # device reports invalid_ack and the normal failure path stops it.
             if g != self.action:
                 if self.hand_mode and g in MOVE and getattr(self.link, "can_retarget_action", False):
                     self.action, self.moving, self.same_since = g, self.now, t
@@ -471,10 +483,10 @@ class Supervisor:
             self.hand_request = -1
         if self.reset_request >= 0 and now - self.reset_request > c["hand_hold_ms"]:
             self.reset_request = -1
-        # Hand control is opt-out: a single fresh, stable finger count is the
-        # default authorization request.  This replaces the former mouse
-        # button without bypassing the normal arm/confirm/STOP checks.  Keep
-        # the explicit ``hand_enable`` event for scripted control.
+        # Hand control is opt-out: a single fresh, confirmed finger command is
+        # the default authorization request. The first count needs no stability
+        # wait; direction changes have already passed HandPreview's debounce.
+        # Keep the explicit ``hand_enable`` event for scripted control.
         stable_hand = len(ready_fingers(row.get("hands", []))) == 1
         auto_hand = bool(
             c.get("hand_auto", True)

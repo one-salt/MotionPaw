@@ -1,4 +1,5 @@
 import json
+import math
 import time
 from dataclasses import replace
 
@@ -46,6 +47,18 @@ def counted_points(count, x=120):
     return pts
 
 
+def bent_index(angle):
+    """A one-finger hand whose index finger is bent to ``angle`` at the PIP joint."""
+    pts = [(float(x), float(y), float(z)) for x, y, z in counted_points(1)]
+    pip = pts[6]
+    mcp_x, mcp_y = pts[5][0] - pip[0], pts[5][1] - pip[1]
+    theta = math.radians(angle)
+    tip_x = mcp_x * math.cos(theta) - mcp_y * math.sin(theta)
+    tip_y = mcp_x * math.sin(theta) + mcp_y * math.cos(theta)
+    pts[8] = (pip[0] + tip_x * 2.4, pip[1] + tip_y * 2.4, 0.0)
+    return pts
+
+
 def sample(t):
     return Frame(**frame(t), epoch=0)
 
@@ -71,6 +84,86 @@ def test_finger_count_ignores_classifier_label(count):
     result = hands.observation(counted_points(count), "Unknown", 0.2, 320, 240)
     assert result["finger_count"] == count
     assert result["finger_ready"]
+
+
+def test_finger_extension_hysteresis_enters_easier_and_retracts_harder():
+    def flags(points, previous=None):
+        scale = max(
+            math.dist(points[0][:2], points[9][:2]),
+            math.dist(points[5][:2], points[17][:2]),
+        )
+        return hands.finger_flags(points, scale, previous)
+
+    # Old enter threshold was 135 degrees; a hand at 134 degrees is now accepted.
+    assert flags(bent_index(134))[0]
+    # In the 120..132 degree band the previous state decides. A finger that
+    # was already extended stays extended, while a fresh extension does not.
+    marginal = bent_index(125)
+    assert not flags(marginal)[0]
+    assert flags(marginal, (True, False, False, False))[0]
+    scale = max(
+        math.dist(marginal[0][:2], marginal[9][:2]),
+        math.dist(marginal[5][:2], marginal[17][:2]),
+    )
+    assert hands.finger_count(marginal, scale, (True, False, False, False)) == 1
+    # Folding below the hold threshold retracts even with the prior extension.
+    assert not flags(bent_index(119), (True, False, False, False))[0]
+
+
+def test_one_euro_suppresses_rest_jitter_without_delaying_real_motion():
+    base = [(100.0, 100.0, 0.0)] * 21
+    resting = hands.LandmarkSmoother()
+    xs = []
+    for i in range(30):
+        offset = 1.0 if i % 2 else -1.0
+        jitter = [(p[0] + offset, p[1] + offset * 0.5, p[2]) for p in base]
+        out = resting.update(jitter, i * 50)
+        xs.append(out[0][0])
+    assert max(xs[10:]) - min(xs[10:]) < 0.5  # raw peak-to-peak here is 2 px
+
+    moving = hands.LandmarkSmoother()
+    for i in range(10):
+        moving.update(base, i * 50)
+    shifted = [(p[0] + 60.0, p[1], p[2]) for p in base]
+    first = moving.update(shifted, 500)[0][0]
+    assert 140.0 <= first < 160.0  # most of a real 60 px move is visible immediately
+    for i in range(1, 4):
+        out = moving.update(shifted, 500 + i * 50)
+    assert out[0][0] > 158.5  # and the small residual lag clears within a few frames
+
+
+def test_hand_preview_debounces_switches_but_first_command_is_immediate(monkeypatch):
+    class RawLandmarks:
+        def update(self, points, timestamp):
+            return points
+
+    monkeypatch.setattr(hands, "LandmarkSmoother", RawLandmarks)
+    tracker = hands.HandPreview(settings()["control"])
+
+    def feed(t, count):
+        raw = hands.observation(counted_points(count), "Unknown", 0.2, 320, 240)
+        return tracker.update([raw], sample(t))[0]
+
+    first = feed(0, 1)
+    assert first["finger_count"] == first["finger_command"] == 1
+    assert feed(80, 2)["finger_command"] is None  # one flicker frame is not a switch
+    assert feed(160, 1)["finger_command"] == 1
+    # Two 2-finger frames among the last three (2, 1, 2) confirm the change.
+    switched = feed(240, 2)
+    assert switched["finger_count"] == switched["finger_command"] == 2
+
+    other = hands.HandPreview(settings()["control"])
+
+    def feed_other(t, count):
+        raw = hands.observation(counted_points(count), "Unknown", 0.2, 320, 240)
+        return other.update([raw], sample(t))[0]
+
+    assert feed_other(0, 1)["finger_command"] == 1
+    assert feed_other(80, 2)["finger_command"] is None
+    assert feed_other(160, 2)["finger_command"] == 2  # two consecutive 2s win the vote
+    # An invalid frame never emits the previous command as if it were fresh.
+    assert feed_other(240, 0)["finger_command"] is None
+    assert feed_other(320, 2)["finger_command"] == 2
 
 
 def test_reject_invalid_and_uncertain_projections():

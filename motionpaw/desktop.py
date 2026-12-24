@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 from .hands import CHAINS, NAMES
 from .media import STUDIO, directions
 from .runtime import Desktop
-from .supervisor import RECOVERABLE_STOPS
+from .supervisor import RECOVERABLE_STOPS, ready_finger_count
 
 COLORS = ("#54ccff", "#ff9fc8")
 TEXT = {
@@ -797,8 +797,10 @@ class Window(QMainWindow):
                 name += " · " + hand["direction"]
             title.setText(f"{i + 1}   {name}")
             if self.hand_only:
-                if hand.get("finger_ready"):
+                if ready_finger_count(hand) is not None:
                     subtitle.setText(f"已识别 {hand['finger_count']} 指，立即执行")
+                elif hand.get("finger_ready") and hand.get("finger_command") is None:
+                    subtitle.setText(f"已识别 {hand['finger_count']} 指，确认切换中…")
                 elif hand.get("gesture") == "Closed_Fist":
                     subtitle.setText("握拳 → 握手")
                 elif hand.get("gesture") == "Thumb_Up":
@@ -1060,7 +1062,7 @@ class Window(QMainWindow):
                 (
                     h
                     for h in s["hands"]
-                    if h.get("finger_ready") and h.get("finger_count") in (1, 2, 3, 4)
+                    if ready_finger_count(h) is not None
                 ),
                 None,
             )
@@ -1084,9 +1086,10 @@ class Window(QMainWindow):
             elif not s.get("focused", True):
                 hint = "窗口未聚焦。点击此窗口后，举起单手 1–4 指即可开始手部控制。"
             elif ready_now is not None:
+                ready_count = ready_finger_count(ready_now)
                 hint = (
-                    f"已识别 {ready_now['finger_count']} 指 · "
-                    f"{ACTION.get({1: 'FORWARD', 2: 'LEFT', 3: 'RIGHT', 4: 'BACKWARD'}[ready_now['finger_count']], '—')}"
+                    f"已识别 {ready_count} 指 · "
+                    f"{ACTION.get({1: 'FORWARD', 2: 'LEFT', 3: 'RIGHT', 4: 'BACKWARD'}[ready_count], '—')}"
                     "，立即执行。"
                 )
             else:
