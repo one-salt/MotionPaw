@@ -445,11 +445,14 @@ class Desktop:
         self.last_cmd = self.response = self.reason = ""
         self.output = None
         self.dog = VirtualDog(self.emit, config["control"]["motion_ms"]) if self.robot_simulated else None
-        self.link = (
-            SimLink(self.dog, self.emit)
-            if self.robot_simulated
-            else WavegoLink(self.emit, robot_endpoint)
-        )
+        if self.robot_simulated:
+            self.link = SimLink(self.dog, self.emit)
+        elif str(robot_endpoint).strip().lower() == "auto":
+            from .robot import AutoWavegoLink
+
+            self.link = AutoWavegoLink(self.emit)
+        else:
+            self.link = WavegoLink(self.emit, robot_endpoint)
         self.pc = Supervisor(
             config,
             self.link,
@@ -927,7 +930,9 @@ class Desktop:
             "held": pc.sample - pc.since if pc.candidate else 0,
             "action": self.dog.action if self.dog is not None else getattr(self.link, "action", "STOP"),
             "robot_simulated": self.robot_simulated,
-            "robot_endpoint": self.robot_endpoint or "",
+            "robot_endpoint": getattr(self.link, "endpoint", self.robot_endpoint or ""),
+            "robot_online": bool(self.link.online),
+            "robot_discovering": bool(getattr(self.link, "discovering", False)),
             "last_cmd": self.last_cmd,
             "ack": self.response,
             "reason": self.reason,

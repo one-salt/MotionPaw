@@ -14,7 +14,15 @@ FINGER_ACTIONS = {1: "FORWARD", 2: "LEFT", 3: "RIGHT", 4: "BACKWARD"}
 # but once fresh observations and a live UI heartbeat are flowing again the
 # session returns to unarmed PREVIEW instead of waiting for "人工复位".
 RECOVERABLE_STOPS = frozenset(
-    {"source_timeout", "stale", "inference_timeout", "ui_timeout", "robot_timeout"}
+    {
+        "source_timeout",
+        "stale",
+        "inference_timeout",
+        "ui_timeout",
+        "robot_timeout",
+        "camera_disconnect",
+        "jpeg_truncated",
+    }
 )
 
 
@@ -346,6 +354,11 @@ class Supervisor:
             self.camera = False
             fault = "jpeg_truncated" if "jpeg_truncated" in events else "camera_disconnect"
         if "reconnect" in events:
+            # reset_tracking() clears stop_reason.  Keep the reason of an
+            # already-stopped session so a reconnect can still qualify for
+            # automatic recovery; otherwise it would lose the cause and stay
+            # locked until a manual reset.
+            stopped_reason = self.stop_reason if self.state == "STOPPED" else None
             if self.state != "STOPPED":
                 self.stop(fault or "reconnect")
             self.stream += 1
@@ -353,6 +366,7 @@ class Supervisor:
             self.last = None
             self.camera = True
             self.reset_tracking()
+            self.stop_reason = stopped_reason
             self.emit("new_stream", stream_id=self.stream)
         if "blur" in events:
             self.focus = False

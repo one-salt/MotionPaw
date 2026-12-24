@@ -43,7 +43,7 @@ def test_demo_reconnect():
     assert [(e["ms"], e["reason"]) for e in events(demo(), "reject")] == [(3920, "obsolete")]
     assert [(e["ms"], e["state"]) for e in events(demo()) if 3800 <= e["ms"] < 6400] == [
         (3800, "STOPPED"),
-        (4200, "PREVIEW"),
+        (4000, "PREVIEW"),
         (5300, "TRACKING"),
         (5900, "READY"),
     ]
@@ -456,7 +456,7 @@ def test_hand_only_must_be_boolean(tmp_path):
 
     path = tmp_path / "invalid-hand-only.toml"
     path.write_text(
-        (ROOT / "config.toml").read_text().replace("hand_only = false", 'hand_only = "yes"')
+        (ROOT / "config.toml").read_text().replace("hand_only = true", 'hand_only = "yes"')
     )
     with pytest.raises(ValueError, match="hand_only"):
         settings(path)
@@ -475,7 +475,8 @@ def test_arm_gestures_must_be_boolean(tmp_path):
 
 def test_arm_gestures_can_be_disabled_while_hand_actions_still_start():
     cfg = settings()
-    assert cfg["control"]["hand_only"] is False
+    # The default is now genuinely hands-only: the pose model is not started.
+    assert cfg["control"]["hand_only"] is True
     assert cfg["control"]["arm_gestures"] is False
     logs = Simulation(arm_gestures=False).run(baseline(action="FORWARD"))
     assert not [e for e in logs if e["event"] == "device_start"]
@@ -624,6 +625,45 @@ def test_source_timeout_auto_recovers_to_preview_without_rearming():
     assert [(e["ms"], e["state"]) for e in log if e["event"] == "device_zero"] == [(2400, "STOPPED")]
     assert starts == [(2100, "FORWARD")]
     assert not any(e.get("reason") == "reset" for e in log if e["event"] == "transition")
+
+
+def test_camera_disconnect_auto_recovers_only_after_fresh_stream_is_healthy():
+    rows = baseline(2100) + [
+        {"ms": 2400, "events": ["disconnect"]},
+        {"ms": 2420, "frame": frame(2420, "NEUTRAL")},
+        {"ms": 2440, "frame": frame(2440, "NEUTRAL")},
+        {"ms": 2460, "events": ["reconnect"]},
+        {"ms": 2480, "frame": frame(2480, "NEUTRAL", stream=2)},
+        {"ms": 2500, "frame": frame(2500, "NEUTRAL", stream=2)},
+        {"ms": 2520, "frame": frame(2520, "NEUTRAL", stream=2)},
+        {"ms": 2540, "frame": frame(2540, "NEUTRAL", stream=2)},
+        {"ms": 2700, "frame": frame(2700, "NEUTRAL", stream=2)},
+    ]
+    log = Simulation().run(rows)
+    transitions = [(e["ms"], e["state"], e["reason"]) for e in log if e["event"] == "transition"]
+    assert (2400, "STOPPED", "camera_disconnect") in transitions
+    recovered = [e for e in log if e["event"] == "transition" and e["reason"] == "source_recovered"]
+    assert recovered and recovered[-1]["state"] == "PREVIEW"
+    assert not any(e.get("reason") == "reset" for e in log if e["event"] == "transition")
+    assert [(e["ms"], e["action"]) for e in log if e["event"] == "device_start"] == [(2100, "FORWARD")]
+
+
+def test_jpeg_hiccup_auto_recovers_without_rearming():
+    rows = baseline(2100) + [
+        {"ms": 2400, "events": ["jpeg_truncated"]},
+        {"ms": 2460, "events": ["reconnect"]},
+        {"ms": 2480, "frame": frame(2480, "NEUTRAL", stream=2)},
+        {"ms": 2500, "frame": frame(2500, "NEUTRAL", stream=2)},
+        {"ms": 2520, "frame": frame(2520, "NEUTRAL", stream=2)},
+        {"ms": 2540, "frame": frame(2540, "NEUTRAL", stream=2)},
+        {"ms": 2700, "frame": frame(2700, "NEUTRAL", stream=2)},
+    ]
+    log = Simulation().run(rows)
+    transitions = [(e["ms"], e["state"], e["reason"]) for e in log if e["event"] == "transition"]
+    assert (2400, "STOPPED", "jpeg_truncated") in transitions
+    recovered = [e for e in log if e["event"] == "transition" and e["reason"] == "source_recovered"]
+    assert recovered and recovered[-1]["state"] == "PREVIEW"
+    assert [(e["ms"], e["action"]) for e in log if e["event"] == "device_start"] == [(2100, "FORWARD")]
 
 
 def test_hand_gesture_restarts_after_auto_recovery_without_reset():

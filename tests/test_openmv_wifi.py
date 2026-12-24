@@ -325,9 +325,8 @@ def test_wifi_source_reconnects_after_transient_read_timeout(monkeypatch):
     # the new socket's default 90/90 on its first SNAP request.
     assert second.requested_gimbal == (105, 75)
 
-def test_cli_auto_discovers_robot_endpoint(monkeypatch, tmp_path):
+def test_cli_forwards_auto_robot_mode_without_blocking_startup(monkeypatch, tmp_path):
     import motionpaw.desktop as desktop
-    import motionpaw.robot as robot
     from motionpaw.__main__ import main
 
     calls = []
@@ -337,7 +336,6 @@ def test_cli_auto_discovers_robot_endpoint(monkeypatch, tmp_path):
         return 0
 
     monkeypatch.setattr(desktop, "launch", fake_launch)
-    monkeypatch.setattr(robot, "discover_wavego", lambda: "192.168.137.49")
     assert main(["--openmv-wifi", "192.168.137.99:8081", "--robot", "auto", "--out", str(tmp_path)]) == 0
     assert calls[0][2] == "openmv:tcp:192.168.137.99:8081"
-    assert calls[0][3] == "http:192.168.137.49"
+    assert calls[0][3] == "auto"

@@ -15,7 +15,7 @@ motion_ms = 1000
 hand_hold_ms = 1000
 hand_auto = true
 arm_gestures = false
-hand_only = false
+hand_only = true
 ready_ms = 10000
 heartbeat_ms = 300
 

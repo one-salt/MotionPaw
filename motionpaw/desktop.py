@@ -899,7 +899,15 @@ class Window(QMainWindow):
             self.seek.setRange(0, s["total"] - 1)
             self.seek.setValue(max(0, s["position"] - 1))
         self.openmv_live = openmv
-        self.hardware_badge.setText("机器狗运动仅模拟 · 本地推理" if s.get("robot_simulated", True) else "WAVEGO 台架接口 · 已连接配置")
+        if s.get("robot_simulated", True):
+            robot_badge = "机器狗运动仅模拟 · 本地推理"
+        elif s.get("robot_online", False):
+            robot_badge = "WAVEGO 在线 · 自动寻址"
+        elif s.get("robot_discovering", False):
+            robot_badge = "WAVEGO 离线 · 正在查找"
+        else:
+            robot_badge = "WAVEGO 离线 · 等待安全重试"
+        self.hardware_badge.setText(robot_badge)
         self.state.setText(TEXT.get(state, state))
         self.robot_preview.simulated = s.get("robot_simulated", True)
         self.robot_title.setText("机器狗运动状态 · " + ("模拟" if s.get("robot_simulated", True) else "WAVEGO 台架"))
@@ -1072,6 +1080,17 @@ class Window(QMainWindow):
             hint = s["error"][:90] + "  ·  请重新接入。"
         elif s.get("stream_notice") and s["ready"]:
             hint = s["stream_notice"]
+        if (
+            not s.get("robot_simulated", True)
+            and not s.get("robot_online", False)
+            and s["ready"]
+            and not s["error"]
+        ):
+            hint = (
+                "正在查找 WAVEGO 机器狗，请确认它已开机并连上同一个热点…"
+                if s.get("robot_discovering", False)
+                else "WAVEGO 机器狗离线，正在自动重试连接；重新上线后无需重启软件。"
+            )
         self.hint.setText(hint)
         detail = (
             f"有效帧率   {s['rate']} FPS       画面龄   {s['age'] if s['age'] >= 0 else '—'} ms       "

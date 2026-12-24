@@ -62,19 +62,10 @@ def main(argv=None):
             )
             if source == "studio":
                 source = STUDIO
-            robot_endpoint = args.robot
-            if robot_endpoint == "auto":
-                from .robot import discover_wavego
-
-                found = discover_wavego()
-                if not found:
-                    parser.error(
-                        "WAVEGO not found on the MotionPaw hotspot. Keep it powered, "
-                        "join the laptop hotspot, or pass --robot http:HOST."
-                    )
-                robot_endpoint = "http:" + found
-                print(f"WAVEGO discovered at {robot_endpoint}", flush=True)
-            return launch(settings(args.config), args.out, source, robot_endpoint)
+            # Keep "auto" as a live mode, not a one-shot address.  The
+            # AutoWavegoLink resolves it when the robot is present and rescans
+            # after DHCP lease changes while the desktop stays responsive.
+            return launch(settings(args.config), args.out, source, args.robot)
         except (ImportError, OSError, ValueError, KeyError) as exc:
             parser.error(f"Check setup.cmd and config.toml: {exc}")
     if (args.mode == "replay") != bool(args.input) or (args.input and args.fault):

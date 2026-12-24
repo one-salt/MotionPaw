@@ -1,6 +1,8 @@
 """In-memory /motion contract. Device time advances even if the PC disappears."""
 
 from dataclasses import asdict, dataclass
+from queue import Empty, Queue
+from threading import Thread
 from typing import Protocol
 
 from .core import MOVE, REFRESH, TIMEOUT, TOKEN, WATCHDOG
@@ -347,3 +349,93 @@ class WavegoLink:
 
     def cancel(self):
         self.pending = None
+
+
+class AutoWavegoLink(WavegoLink):
+    """Discover WAVEGO on its hotspot and follow DHCP changes while offline.
+
+    Discovery runs in a daemon thread so a missing robot never blocks the UI
+    or the control loop.  A discovered endpoint is only declared online after
+    a safe STOP round-trip succeeds; an outage first retries that same address,
+    then rescans the hotspot after a short grace period.
+    """
+
+    discovery_grace_ms = 1500
+    discovery_interval_ms = 2000
+
+    def __init__(self, emit, timeout=0.3, discover=None):
+        super().__init__(emit, "", timeout)
+        self.online = False
+        self.discovering = False
+        self.discovery_failures = 0
+        self._discover = discover
+        self._discovery_results = Queue()
+        self._next_discovery_at = 0
+        self._offline_since = None
+
+    def _begin_discovery(self):
+        if self.discovering:
+            return
+        self.discovering = True
+        self.emit("robot_discovery", phase="scanning")
+
+        def scan():
+            try:
+                host = (self._discover or discover_wavego)()
+                self._discovery_results.put((host, ""))
+            except Exception as exc:
+                self._discovery_results.put((None, str(exc)))
+
+        Thread(target=scan, name="wavego-discovery", daemon=True).start()
+
+    def _consume_discovery(self, now):
+        try:
+            host, error = self._discovery_results.get_nowait()
+        except Empty:
+            return
+        self.discovering = False
+        self._next_discovery_at = now + self.discovery_interval_ms
+        if host:
+            endpoint = "http:" + host
+            changed = endpoint != self.endpoint
+            self.endpoint = endpoint
+            self.online = False
+            self.retries = []
+            self._offline_since = now
+            self.emit("robot_discovered", endpoint=endpoint, changed=changed)
+            self._try_stop(now)
+        else:
+            self.discovery_failures += 1
+            self.last_error = "WAVEGO discovery failed" + (": " + error if error else "")
+            self.emit(
+                "robot_discovery_failed",
+                attempts=self.discovery_failures,
+                reason=self.last_error,
+            )
+
+    def _try_stop(self, now):
+        # Until a host has been found there is nowhere useful to send STOP.
+        if not self.endpoint:
+            return
+        super()._try_stop(now)
+
+    def tick(self, now):
+        self._consume_discovery(now)
+        if not self.endpoint:
+            if not self.discovering and now >= self._next_discovery_at:
+                self._begin_discovery()
+            return None
+        super().tick(now)
+        if self.online:
+            self._offline_since = None
+        elif self._offline_since is None:
+            self._offline_since = now
+        if (
+            not self.online
+            and not self.discovering
+            and self._offline_since is not None
+            and now - self._offline_since >= self.discovery_grace_ms
+            and now >= self._next_discovery_at
+        ):
+            self._begin_discovery()
+        return None
